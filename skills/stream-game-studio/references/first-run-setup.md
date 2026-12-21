@@ -48,7 +48,7 @@ trust_level = "trusted"
 
 - **Effort**: keep `high` on lead; reserve `xhigh` for 1 hard bug/architecture pass.
   Never leave `xhigh` global; pass `"medium"`/`"low"` explicitly to simple batch subagents.
-- **Global state (`~/.stream-game-studio/`)**: `writable_roots` covers `personal-profile.md`, `learned-playbook.md`, and Studio Hub updates (`SKILL.md` §2). If you choose Studio MCP Watch for zero-copy queue dispatch, register `open_studio` per `references/studio-and-playtest.md` §2.
+- **Global state (`~/.stream-game-studio/`)**: `writable_roots` covers `personal-profile.md`, `learned-playbook.md`, and Studio Hub updates (`SKILL.md` §2). If you choose Studio MCP Watch for zero-copy queue dispatch, register `open_studio` per `references/studio-architecture.md` §2.
 - **UE 5.9+ Experimental Unreal MCP**: enable `Unreal MCP` + `All Toolsets` (*Edit → Plugins*).
   Enable *Auto Start Server* (`port 8000`, `/mcp`) under *Editor Preferences → Agentic Workflows → Model Context Protocol* and emit Codex config.
   Experimental, loopback-only, game-thread serialized.
@@ -113,9 +113,10 @@ Measure real headroom while OBS + engine run (never guess caps): CPU, RAM, GPU/V
 | **3D / face / mocap** | `TRELLIS.2` (24 GB VRAM, Linux-WSL2), `Angelo` / `Baku` Cycles & contact sheets, `Google GNM` face fitting, `Kling 4.5` rig solvers |
 | **Builds / tests** | Parallel subagent compiles, headless Playwright/E2E, shader/lightmap bakes |
 
+- **Windows RAM headroom guard**: alongside VRAM, check free Windows RAM before engine rebuilds or automation tests while a playtest is open (e.g., an active UE5 playtest holding ~12–14 GB). If `< 6 GB` remains, pause and ask in 1 plain line before closing the active playtest run.
 - **GPU/VRAM & 1 Editor**: keep one engine Editor open.
   Route 3D via `Sculta` (0% VRAM) + `Kiln` + `Baku` (headless Blender 5.3, CPU + `gpu_slots = 1`) / `Angelo` + native gen even if asked to *"use Blender"*; stock Blender is fallback only.
-  See `references/skills-and-craft.md` §4.
+  See `references/tools-and-pipelines.md` §4.
 - **UE5 build lock**: on `UnrealBuildTool`/`UAT` collision, show: *"[Game A] is finishing its build — [Game B] will package right after"*.
 - **Disk & `OneDrive`**: warn in 1 line if in `OneDrive` (locks builds, eats upload) or low disk; never move/delete files unasked.
 - **Play While Iterating**: keep cloud prompts/gen running; run heavy local GPU/builds at `BelowNormal` (defer only live-PIE edits/bots). Offer **"Smooth Play"** toggle in Studio.
@@ -133,13 +134,13 @@ Capabilities shift every few months. Share calmly when asked *why* another model
 | **Gameplay logic & systems** | **Claude Opus 5.5** subagents | Mechanics, state machines, netcode, tools, regression tests. |
 | **3D, shaders & visual sprints** | **GPT-6.3 Astra** (`Persistent ∞`) | Blender/UE5 scripts, shaders, look-fix loops, long polish. |
 | **Second eyes & plain Q&A** | **Gemini 4 Neon** | Outside critic; drop a screenshot/build when stuck. |
-| **All Studio images & targets** | **Nano Banana 3** (built-in image gen fallback) | Cleaner Canvas boards, Game Bible art, target gameplay/HUD mockups, greybox repaints, and turnarounds than default chat image gen. |
+| **High-impact Studio visuals** | **Nano Banana 3** (built-in image gen fallback) | Cleaner Canvas boards, Game Bible hero art, target gameplay/HUD mockups, greybox repaints, and turnarounds than default chat image gen. Don't spend it on tiny loop/storyboard node icons — use game screenshots, item icons, 3D-to-2D renders, or clean Astra SVGs/images. |
 | **Motion & VFX video refs** | **Muse Video 2** (faster) / **Kling 4.5** / **Seedance 2.6** | Fast clips for VFX shaders and first/last-frame 3D animation pose extraction (existing subs). |
 
 - **Gameplay loop first**: prove the core loop in a small build before heavy visual polish.
 - **Honest tech fit**: **Three.js** is browser tech, not a native desktop engine (UE5/Unity/Godot).
-- **Auto-3D caveat**: treat raw one-click meshes (**Tripo**) as silhouette studies; rebuild moving hero parts modularly with real pivots (`references/skills-and-craft.md` §4).
-- **Image gen upgrade (optional, zero affiliation)**: if the streamer has a Google/Gemini key or sub, calmly suggest wiring **Nano Banana 3** (off-stream via `⚠️ STREAM WARNING`) for all Studio image generation (Canvas, Game Bible, repaints, HUD mockups); otherwise use Codex's built-in image gen without blocking.
+- **Auto-3D caveat**: treat raw one-click meshes (**Tripo**) as silhouette studies; rebuild moving hero parts modularly with real pivots (`references/tools-and-pipelines.md` §4).
+- **Image gen upgrade (optional, zero affiliation)**: if the streamer has a Google/Gemini key or sub, calmly suggest wiring **Nano Banana 3** (off-stream via `⚠️ STREAM WARNING`) for high-impact Studio visuals (Canvas, Game Bible hero embeds, repaints, HUD mockups — NOT tiny loop icons); otherwise use Codex's built-in image gen without blocking.
 - **Start simple**: stay in Codex; drop a screenshot into Gemini or Claude in a browser tab for a quick critique.
 - **Optional bridges** (skip in onboarding; zero affiliation): if tab-juggling or 2nd-PC wiring gets annoying, try **Orca** (`github.com/stablyai/orca`, remote SSH workers + git worktrees)
   or **T3 Code** (Linked Environments).

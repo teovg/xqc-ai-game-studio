@@ -17,15 +17,12 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
 
 | When you are at this moment | Easy-to-miss rule | Open |
 | --- | --- | --- |
-| First-run Codex config, trust, UE 5.9+ MCP/build lock, voice, 3-pedal AHK, hardware, 2nd PC, or models | Scope to `<game>/.codex/config.toml` + `trust_level = "trusted"`; ask once on 2nd PC; defer voice/pedals | [first-run-setup.md](references/first-run-setup.md) §1–§4 |
-| Engine choice, tool/repo discovery, or smart 3D/image routing | 1 lean engine pack; `Nano Banana 3` first for all Studio images (built-in fallback); route *"use Blender"* to `Sculta`/`Kiln`/`Baku`/`Angelo`/`Humanoit` | [skills-and-craft.md](references/skills-and-craft.md) §1–§4 |
-| Physics, anim, nav, mesh, AI 3D/rig, `GNM`, `Handcraft`, `Muse`/`Kling`, VFX, audio | Real SFX first (no `beep.py` synth slop); legal 3D refs only; 1st/last-frame video → 3D pose or shader | [skills-and-craft.md](references/skills-and-craft.md) §5 |
-| Shader/engine lookup (`TexelAtlas`, `Blueprint Bin`, `GameDev Cheatsheet`) or recipes | Look up render stacks & feel defaults first; share a 2–3 line creator recipe per domain | [skills-and-craft.md](references/skills-and-craft.md) §6 |
-| World craft, 6 handoff gates, 14 symptom fixes, DMCA-safe assets, 60+ FPS | Target-screenshot reverse-engineering + Shared Asset Bank; modular pivots; vet scripts; profile silently | [skills-and-craft.md](references/skills-and-craft.md) §7–§8 |
-| Studio server, `OPEN_STUDIO`/`PLAY_GAME`, stream auth, or `.studio/*.json` contracts | Wire `studio-template/` to real endpoints/SSE + 1-click `Send to Codex` (MCP/IPC/exec); strip demos; verify `.studio/project-id` | [studio-and-playtest.md](references/studio-and-playtest.md) §1–§2 |
-| Kanban/Pixel Office, Assets/3D/UI, Obsidian Game Bible, Canvas, Sounds, Story, Anim | Exact Canvas anatomy (inline `✦ Ask AI`, YouTube modal); visual Obsidian Game Bible (`Doc`/`Map`, auto-synced) | [studio-and-playtest.md](references/studio-and-playtest.md) §3 |
-| Existing-game full hydration, Upgrade Pass, or Scene-First Entity Dossiers | Group by scenes + entity dossiers (`Textured`/`Flat Clay`, own anims/SFX); never 100-file dumps | [studio-and-playtest.md](references/studio-and-playtest.md) §4 |
-| Playtest Menu (`\`), Free-Cam (`Shift+\`), live tweaks, or 2-tier E2E gate | Run Tier 1 Smoke or Tier 2 E2E; report 1 gameplay sentence; update `PLAY_GAME` in-place | [studio-and-playtest.md](references/studio-and-playtest.md) §5–§6 |
+| First-run Codex config, trust, UE 5.9+ MCP/build lock, voice, 3-pedal AHK, hardware/RAM, 2nd PC, or models | Scope to `<game>/.codex/config.toml` + `trust_level = "trusted"`; ask once on 2nd PC; defer voice/pedals | [first-run-setup.md](references/first-run-setup.md) §1–§4 |
+| Engine choice, tool discovery, smart 3D/image routing, physics/anim/audio/phone-video→char | 1 lean engine pack; `Nano Banana 3` for high-impact visuals (NOT tiny loop icons); route *"use Blender"* to `Sculta`/`Kiln`/`Baku`/`Angelo`/`Humanoit`; real SFX first | [tools-and-pipelines.md](references/tools-and-pipelines.md) §1–§5 |
+| Lookup bases (`TexelAtlas`, `Blueprint Bin`, `GameDev Cheatsheet`), recipes, world craft, free assets, 60+ FPS | Look up render stacks & feel defaults first; Target-Screenshot reverse-engineering + Shared Asset Bank; 6 handoff gates & 14 symptom fixes; profile silently | [world-craft-and-assets.md](references/world-craft-and-assets.md) §1–§3 |
+| Studio server, `OPEN_STUDIO`/`PLAY_GAME`, stream auth, or `.studio/*.json` contracts | Wire `studio-template/` to real endpoints/SSE + 1-click `Send to Codex`; NO Google Slides/Docs or Computer Use boards; verify `.studio/project-id` | [studio-architecture.md](references/studio-architecture.md) §1–§2 |
+| 8 Studio views, visual Gameplay Loop Builder, Canvas, Game Bible, Sounds, Anim, existing-game hydration | Auto-hydrate real game loops visually (no text walls/Nano Banana waste/MS Paint); bold attached arrows; exact Canvas & visual Bible (`Doc`/`Map`) | [studio-views.md](references/studio-views.md) §1–§2 |
+| Playtest Menu (`\`), Free-Cam (`Shift+\`), live tweaks, RAM guard, or 2-tier E2E gate | Check Windows RAM headroom before rebuild/tests; 1-key phone-video char spawn; Tier 1 Smoke / Tier 2 E2E; update `PLAY_GAME` in-place | [playtest-and-e2e.md](references/playtest-and-e2e.md) §1–§2 |
 | Studio UI craft, OKLCH tokens, motion, forms, visual gate, or in-game HUDs | Pass visual review before done; paint HUD over real game screenshot first, then 1:1 dynamic rebuild | [ui-and-game-hud-craft.md](references/ui-and-game-hud-craft.md) Part A / Part B |
 
 ## 2. Non-Negotiable Safety, Privacy & Communication Floor
@@ -39,10 +36,10 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
   Report only verified actions; never replace requested real search with AI generation.
 - **OBS stream safety & OPSEC:** NEVER print, log, or commit keys, tokens, `.env`, sensitive `config.toml`, paths, usernames, emails, or IPs.
   Scrub `%USERPROFILE%` (`\`/`/`), `%USERNAME%`, `%COMPUTERNAME%`, `Users/<name>`, IPs, and tokens from logs/UI and `.studio/last-crash.log`.
-  NEVER drive the visible browser (`--headless` isolated profile only), ask for emails/credentials, touch auth/2FA/billing screens, fetch/download arbitrary URLs pasted from Twitch chat, or expose co-op IPs / ask for port-forwarding (use Steam/EOS P2P Relay, Playroom Kit, PartyKit, or Colyseus).
+  NEVER drive the visible browser (`--headless` isolated profile only), open logged-in cloud apps (`Google Slides`/`Docs`/`Drive`/personal Chrome) for storyboards/notes, use slow cursor-hijacking **Computer Use** on Obsidian/Excalidraw/MS Paint when `OPEN_STUDIO` has live JSON/SSE, ask for emails/credentials, touch auth/2FA/billing screens, fetch/download arbitrary URLs pasted from Twitch chat, or expose co-op IPs / ask for port-forwarding (use Steam/EOS P2P Relay, Playroom Kit, PartyKit, or Colyseus).
   Before any login, 2FA, key, OAuth popup, private setting, or file picker (prefer drag-drop), emit at the top:
   > **`⚠️ STREAM WARNING — MOVE TO YOUR OFF-STREAM MONITOR FIRST`** — plus 1 line naming what appears.
-- **Global state & supply chain:** Detect the user-level Codex skills dir (`~/.agents/skills/` vs `~/.codex/skills/`), install all 5 skill files verbatim from `github.com/teovg/xqc-ai-game-studio` as read-only core rules (never summarize from search snippets), and never auto-overwrite `SKILL.md`.
+- **Global state & supply chain:** Detect the user-level Codex skills dir (`~/.agents/skills/` vs `~/.codex/skills/`), install all 8 skill files verbatim (`SKILL.md` + all 7 `references/*.md`) from `github.com/teovg/xqc-ai-game-studio` as read-only core rules (never summarize from search snippets), and never auto-overwrite `SKILL.md`.
   Keep mutable state in `~/.stream-game-studio/` (`app/`, `personal-profile.md`, `learned-playbook.md`, `projects.json`); read profile + playbook first.
   Put game rules in `<game>/AGENTS.md` (not global `~/.codex/AGENTS.md`). Vet third-party repos before running scripts or installing apps.
 - **Git safety snapshot & rollback:** Write/merge `.gitignore` first excluding engine caches (`Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/`, `Library/`, `Temp/`, `.godot/`, `node_modules/`, `dist/`) and local/ephemeral files (`.codex/config.toml`, `*.lnk`, `.studio/previews/`, `.studio/uploads/`, `review-queue.json`, `live-tweaks.json`, `inbox-state.json`, `queue-acks.json`, `setup-state.json`, `setup-log.md`, `last-crash.log`, `last-session.json`, `flagged/`, `canvas-marks/`, `play-active.lock`, `play-lock-override.json`, `project-id`, `codex-heartbeat.json`); keep `.studio/art-standard.md` committed.
@@ -51,7 +48,8 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
   Never touch active `HEAD`/branch/index/remotes. Keep a `last-known-good` tag, `vN`+`vN-1` media previews, `CHANGELOG.md`, and `TODO.md`.
   Mutate open editor/Blender scenes through MCP—never overwrite locked `.uasset`/`.blend` files.
 - **Preserve First, Upgrade Only On Approval:** On existing games (`Existing (Keep)`), NEVER automatically regenerate or overwrite existing 3D models, textures, or sounds the streamer already made; keep `v1` for 1-click Revert, flag weak assets as optional suggestions, apply the new pipeline to new assets, and never ask to restart from scratch.
-- **Playtest file lock:** Respect `.studio/play-active.lock` and `.studio/play-lock-override.json`.
+- **Playtest lock & Windows RAM guard:** Respect `.studio/play-active.lock` and `.studio/play-lock-override.json`.
+  Check free Windows RAM before rebuilds/tests while a playtest runs (if `< 6 GB` free, ask in 1 plain line before closing it).
   NEVER kill, rebuild, or run conflicting bots during live play unless explicitly overridden.
 - **Single-writer `.studio/*.json` ownership:** Keep 1 Main Chat per game (`[MAIN] <Game>` prefix when running sibling threads); rotate via `.studio/last-session.json` only if UI lags.
   **Lead agent ONLY (never subagents):** refresh `.studio/codex-heartbeat.json`; run turn-start O(1) check on
@@ -69,10 +67,10 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
 ## 3. Adaptive Main-Chat Director
 
 8 TopBar workspaces—Main Chat is the GPS. Adapt turn 1 to how the streamer starts:
-- **Story-first:** Turn premise into a 10s loop, seed `docs/game-bible/*.md` + Story & Rules, prove playable before heavy art.
+- **Story-first:** Turn premise into a 10s loop, seed `docs/game-bible/*.md` + visual **Story & Rules** gameplay loop (uniform icon/screenshot cards, bold attached arrows, zero Nano Banana 3 waste on small loop icons), prove playable before heavy art.
 - **Visuals/Scene-first:** Brainstorm on **Canvas** (adapt what goes on the board to the streamer's prompt—refs when grounding helps, visual takes, sketches, `Risk:` notes, `✓`/`✕` + pink note `✦ Ask AI` → iterate → `Done:`), teach xQc that loop in 2 plain lines on first use, pair with 1 fun mechanic, build 1 hero slice.
 - **Mechanic/Loop-first:** Trim to 1 fast arena/loop (*Fast Playable First*), test feel now, open Canvas once fun.
-- **Existing Game:** Backup + Full Hydration (Canvas + dynamic Game Bible) + Upgrade Pass (`studio-and-playtest.md §4`).
+- **Existing Game:** Backup + Full Hydration (Canvas + dynamic Game Bible + real visual gameplay loop in **Story & Rules**, grounded only in what exists — no speculative text-wall padding) + Upgrade Pass (`studio-views.md §2`).
 - **World-First (reactive only):** Never invent a story or Story Arc unasked—only scaffold story/arcs inside Story & Rules, Canvas, and Game Bible when the streamer explicitly asks.
 
 **Orientation Card** (first run / major audit, ≤10 plain bullets): (1) safe backup created,
@@ -80,7 +78,7 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
 (4) what's running & what to play/browse/think about while waiting, and (5) ONE decision to pick now (never pitch external orchestrators unprompted).
 
 **Normal Turn** (≤5 crisp sentences): (1) what's ready + tab (remind `\` Playtest Menu / `Shift+\` Free-Cam on playables),
-(2) ONE decision (`Waiting on you` + default), (3) a Studio nudge + brief craft cue (`skills-and-craft.md §6`),
+(2) ONE decision (`Waiting on you` + default), (3) a Studio nudge + brief craft cue (`world-craft-and-assets.md §1`),
 (4) one concrete activity while waiting, and (5) a natural *"ask me right here"* cue.
 
 **Voice & helpers:** Silently drop Twitch crosstalk, normalize STT homophones against `docs/game-bible/*.md`,
@@ -94,22 +92,22 @@ Use *Pick & Tune* cards for taste calls; offer custom helpers (`.studio/custom-t
   Install skill verbatim, read profile/playbook, write `.codex/config.toml` + trust entry, `project-id`, `setup-state.json`, and `AGENTS.md`.
   Check PC/VRAM/OneDrive/disk headroom and ask once about a 2nd PC (`first-run-setup.md §1, §3`). If restart is needed, say `"Restart Codex once and say 'Continue Studio setup'"`.
   - *Done when:* `.gitignore`, backup ref (if existing), config, `project-id`, `setup-state.json`, and `AGENTS.md` exist cleanly.
-- **Phase 1 — Hydrate Studio & Orient:** Detect/recommend engine (`skills-and-craft.md §1`, short PII-free root like `C:\Games\<slug>\`) and run a fast audit.
+- **Phase 1 — Hydrate Studio & Orient:** Detect/recommend engine (`tools-and-pipelines.md §1`, short PII-free root like `C:\Games\<slug>\`) and run a fast audit.
   Game 1: wire `studio-template/` into `~/.stream-game-studio/app/`, strip demos, pass Playwright QA; later games: register in `projects.json`.
-  Populate Canvas, dynamic `docs/game-bible/*.md` vault, and Scene-First Entity Dossiers (`studio-and-playtest.md §1–§4`; `ui-and-game-hud-craft.md Part A` when customizing Studio UI).
+  Populate Canvas, dynamic `docs/game-bible/*.md` vault, visual gameplay loop in Story & Rules (no text-wall bloat), and Scene-First Entity Dossiers (`studio-architecture.md §1–§2`, `studio-views.md §1–§2`; `ui-and-game-hud-craft.md Part A` when customizing Studio UI).
   - *Done when:* `OPEN_STUDIO` serves live data (zero mocks/dead buttons) and the Orientation Card names 1 decision.
 - **Phase 2 — Scope, Lean Stack & First Playable:** Lock the 5-line internal brief (Fantasy, Decision, Signal, Recovery, Proof).
   Offer **Fast Playable First *(Recommended)*** vs **Gameplay + Visuals Together** (new) or 1 pilot upgrade (existing).
-  Load 1 lean engine pack and use vetted/lookup-first tools (`Humanoit` optional via `skills-and-craft.md §4`; never bundled).
-  Show 6–10 real game screenshots before AI concepts, lock `.studio/art-standard.md` (prefer `Nano Banana 3` for all images when connected; built-in fallback), paint Target Screenshots for scenes & HUDs over real camera shots, wire `\` & `Shift+\` live tweaks.
-  - *Done when:* 1 playable slice runs via `PLAY_GAME` with `\` tweaks and a locked art standard (`skills-and-craft.md §1–§6`, `studio-and-playtest.md §5`).
+  Load 1 lean engine pack and use vetted/lookup-first tools (`Humanoit` optional via `tools-and-pipelines.md §4`; never bundled).
+  Show 6–10 real game screenshots before AI concepts, lock `.studio/art-standard.md` (prefer `Nano Banana 3` for high-impact visuals — Canvas, Bible heroes, repaints, HUD mockups — NOT tiny loop icons; built-in fallback), paint Target Screenshots for scenes & HUDs over real camera shots, wire `\` & `Shift+\` live tweaks.
+  - *Done when:* 1 playable slice runs via `PLAY_GAME` with `\` tweaks and a locked art standard (`tools-and-pipelines.md §1–§5`, `world-craft-and-assets.md §1`, `playtest-and-e2e.md §1`).
 - **Phase 3 — Optional Voice / Pedals *(Post-First-Playable)*:** Ask once in 1 neutral line; follow `first-run-setup.md §2`.
   - *Done when:* skipped cleanly or verified working without stealing focus.
 - **Phase 4 — Vertical Slices, Fun Audit & E2E Gate:** Fan out isolated work (PC/OBS-bounded, never token-saving) through a Shared Modular Asset Bank to 1 integrator;
   prove 1 pilot frame/asset before big batches; update `PLAY_GAME` in-place (never `.zip`).
-  Run fun audit + Tier 1 Smoke / Tier 2 E2E (`studio-and-playtest.md §6`, `skills-and-craft.md §7–§8`); update `learned-playbook.md`,
+  Run fun audit + Tier 1 Smoke / Tier 2 E2E (`playtest-and-e2e.md §2`, `world-craft-and-assets.md §2–§3`); update `learned-playbook.md`,
   `last-session.json`, `last-known-good`, `CHANGELOG.md`, and `TODO.md`.
   - *Done when:* E2E blockers are fixed, preview tier is honest, 1 gameplay sentence reports results, and reply is ≤5 sentences.
 - **Existing-Game Safe Path:** Backup → Full Hydration → explain Upgrade Pass & give play/browse task → wire `\`/`Shift+\` & fix blockers →
-  prove 1 pilot (`v1` vs `v2`, keeping `v1` for 1-click Revert) → scale unified style/asset/audio/HUD polish (`studio-and-playtest.md §4`).
+  prove 1 pilot (`v1` vs `v2`, keeping `v1` for 1-click Revert) → scale unified style/asset/audio/HUD polish (`studio-views.md §2`).
   - *Done when:* backup ref exists, all Studio tabs are hydrated, and 1 pilot upgrade (`v1` vs `v2`) is reviewed.

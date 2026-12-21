@@ -112,17 +112,17 @@ const MODULE_TOURS: Partial<Record<StudioTab, { moduleTitle: string; steps: Tour
     ],
   },
   systems: {
-    moduleTitle: 'Story & Rules Flow',
+    moduleTitle: 'Story & Gameplay Loop',
     steps: [
       {
-        title: 'Drag, connect, and walk through your story',
+        title: 'Build visual gameplay loops with bold attached arrows',
         description:
-          'Drag any story beat freely, connect cards using the ● edge ports, click "+ Add" to name a new event inline, or hit "▶ Play from here" to test choices step-by-step.',
+          'Swap any node between a real game screenshot or a clean icon — no MS Paint needed. Switch arrow style (Clean / Straight / Curved) and weight (Normal / Bold / Huge), drag nodes freely while arrows stay locked on, hit Arrange Loop or Fit All, and use Undo-safe Clear anytime.',
       },
       {
-        title: 'Test combat & hit-juice feel live',
+        title: 'Refine by voice or right inline on the loop',
         description:
-          'Switch to Mechanics & Hit-Juice to preview When → Then rules and test impact feel with audio right in your browser.',
+          'Dictate your loop in Codex to update cards live, click any card or hit Loop Feedback to queue notes and screenshots right here, or switch to Mechanics & Hit-Juice to test When → Then feel with audio.',
       },
     ],
   },

@@ -15,7 +15,7 @@
 2. Copy and paste this **once** into Codex:
 
 ```text
-Fetch the 5 exact raw files inside skills/stream-game-studio/ from github.com/teovg/xqc-ai-game-studio (skip README, don't summarize) and save stream-game-studio as a games-only Codex Skill so it never touches my non-game chats. Then follow it in fast steps: create a safe backup if this is an existing game, tune project speed settings, install The Studio (OPEN_STUDIO) directly from this repo's studio-template/ and wire every tab to real live project data (zero mockups, zero demo games — hydrating Canvas and a multi-doc Game Bible too), explain any upgrades that will elevate an existing game under one unified style while giving me something to check while waiting, and guide me step-by-step right here in chat adapted to what I start with (plain English, zero code or jargon).
+Fetch all 8 raw files inside skills/stream-game-studio/ (SKILL.md + all 7 files in references/) from github.com/teovg/xqc-ai-game-studio (skip README, don't summarize) and save stream-game-studio as a games-only Codex Skill so it never touches my non-game chats. Then follow it in fast steps: create a safe backup if this is an existing game, tune project speed settings, install The Studio (OPEN_STUDIO) directly from this repo's studio-template/ and wire every tab to real live project data (zero mockups, zero demo games — hydrating Canvas, a multi-doc Game Bible, and your real visual gameplay loop too), explain any upgrades that will elevate an existing game under one unified style while giving me something to check while waiting, and guide me step-by-step right here in chat adapted to what I start with (plain English, zero code or jargon).
 ```
 
 ---
@@ -51,7 +51,7 @@ Codex builds **`OPEN_STUDIO`** once on your PC and connects every game to it in 
 
 <p align="center">
   <img src="docs/studio-systems-story.png" alt="Editable Story and Rules Flow with draggable nodes, ports, and Hit-Juice preview" width="100%" /><br/>
-  <sub><strong>Story &amp; Rules</strong> — Drag and connect story beats with live walkthroughs (replacing MS Paint), and test <strong>When → Then</strong> combat &amp; hit-juice rules in-browser.</sub>
+  <sub><strong>Story &amp; Rules</strong> — Visual gameplay loops with bold attached arrows (<code>Clean / Straight / Curved</code> + <code>Bold / Huge</code>), zoom-to-fit, uniform icons/screenshots, Undo-safe clear, and inline loop feedback (replacing MS Paint / Obsidian / Excalidraw), plus <strong>When → Then</strong> hit-juice testing.</sub>
 </p>
 
 <p align="center">
@@ -125,12 +125,15 @@ xqc-ai-game-studio/
 │   └── studio-sounds-lab.png                  # Sounds Lab — Game Sounds & Live Mix
 ├── studio-template/                           # Lean React + Vite + Three.js Open Studio UI template
 └── skills/
-    └── stream-game-studio/                    # The ONLY 5 plain-English files Codex saves
-        ├── SKILL.md                           # Main playbook, Main Chat GPS & existing-game safe flow
+    └── stream-game-studio/                    # The 8 focused plain-English skill files Codex saves
+        ├── SKILL.md                           # Main playbook, Main Chat GPS, privacy floor & safe flow
         └── references/
-            ├── first-run-setup.md             # Project-scoped Codex speed config, PC limits & optional Spokenly/3-pedal fix
-            ├── skills-and-craft.md            # Native Astra priority, engine accelerators, smart 3D & DMCA-safe assets
-            ├── studio-and-playtest.md         # OPEN_STUDIO architecture, Pixel Office, Game Bible, Playtest (\) & Auto-E2E
+            ├── first-run-setup.md             # Project-scoped Codex speed config, RAM/PC limits, 2nd PC & optional voice/pedals
+            ├── tools-and-pipelines.md         # Engine picks, MCPs, smart 3D, phone-video→char, mocap & real-SFX audio pipeline
+            ├── world-craft-and-assets.md      # Lookup-first bases, recipes, world craft, 6 gates, free CC0 assets & 60+ FPS
+            ├── studio-architecture.md         # Hub wiring, stream auth, .studio/*.json contracts & 1-click Send to Codex
+            ├── studio-views.md                # All 8 Studio tabs, visual gameplay loops, Canvas, Game Bible & hydration
+            ├── playtest-and-e2e.md            # Playtest Menu (\), Free-Cam (Shift+\), RAM guard & 2-tier Auto-E2E
             └── ui-and-game-hud-craft.md       # Proven MIT UI libraries, anti-slop Linear/Figma craft & clean game HUD rules
 ```
 
@@ -140,7 +143,7 @@ xqc-ai-game-studio/
 - **Will this mess up my non-game Codex chats?** No — it installs as a games-only Skill and puts aggressive settings in each game's local `.codex/config.toml`, staying 100% out of the way of OBS, PC fixes, or random chats.
 - **What if I paste it into a game I already worked on for 2 days?** Codex creates a non-destructive backup first, populates **every** Studio tab (including Canvas and a linked multi-doc Game Bible), tells you plainly which areas our tools/skills can elevate under one unified style (plus something concrete to check or play while waiting), and proves a **pilot `v1` vs `v2` upgrade** while keeping your originals 1-click revertible.
 - **What about free voice dictation / the 3-pedal fix?** After your first playable (or whenever you ask), Codex can set up free offline voice dictation via **[Spokenly](https://spokenly.app)** *(zero affiliation — the creator of this repo is not affiliated with Spokenly in any way, it's just a genuinely good free tool)* using either a keyboard hotkey or a hardened AutoHotkey v2 3-pedal script (`Hold = Dictate without losing text`, `Pedal 2 = Queue/Send safely`, `Pedal 3 = Cancel/Clear`).
-- **How do I update or uninstall?** To uninstall, just delete the `stream-game-studio` skill folder and `~/.stream-game-studio/`. To upgrade later, ask Codex to re-fetch the 5 raw files from this repo.
+- **How do I update or uninstall?** To uninstall, just delete the `stream-game-studio` skill folder and `~/.stream-game-studio/`. To upgrade later, ask Codex to re-fetch all 8 raw files inside `skills/stream-game-studio/` from this repo.
 - **Got a second PC? Can it stop OBS or gameplay lag?** Yes — tell Codex during setup if a second PC is ready on your home network. It saves its specs in `~/.stream-game-studio/personal-profile.md` so heavy local jobs (local voice conversion/TTS, **Google GNM** face fitting, **TRELLIS.2** 3D gen, **Angelo/Baku** renders, **Kling 4.5** rig solvers, and parallel builds) offload cleanly over your private LAN without touching your main gaming PC.
 - **Can I mix different AI models for what each one does best?** Yes *(zero affiliation with any vendor or tool — rankings shift every few months)*. **Claude Fable 5.2** shines at brainstorming & game plans, **Claude Opus 5.5** at gameplay logic/systems, **GPT-6.3 Astra (`Persistent ∞`)** at 3D scenes/shaders/visual polish, **Gemini 4 Neon** as a second pair of eyes & plain-English explainer, and **Nano Banana 3** + **Kling 4.5 / Muse Video 2** for fast VFX keyframes & motion clips before Astra turns them into real-time shaders. Start simply in Codex (drop a screenshot into Gemini/Claude in a tab); only use optional multi-PC/multi-model hosts like open-source **[Orca](https://github.com/stablyai/orca)** or **T3 Code** if juggling tabs ever gets annoying.
 

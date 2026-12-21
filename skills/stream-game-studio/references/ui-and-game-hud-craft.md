@@ -14,7 +14,7 @@
 
 ## Part A — Studio UI & UX Craft Playbook
 
-For Studio tab layouts and controls (Kanban, Canvas, Bible, Sounds, Previewer), see `references/studio-and-playtest.md §3`.
+For Studio tab layouts and controls (Kanban, Canvas, Bible, Sounds, Story & Loop, Previewer), see `references/studio-views.md §1`.
 
 ### §0 Core Floor
 - **Reuse first:** compose from `src/index.css` tokens (`src/theme.css` on scratch builds), real primitives, and spacing scales.
@@ -177,5 +177,5 @@ Keep game UI distinct from Studio dashboard chrome:
    - Crisp at Twitch 1080p/720p, `tabular-nums` for HP/ammo/scores/timers, 3D interactable rim/outline + near-cursor tooltip, controller + mouse nav, restrained motion, no engine-default gray widgets.
    - Export every screen (`Title`, `HUD`, `Inventory`, `Dialogue/Notepad`, `Shop`, `Pause`, `Victory/Defeat`) + gameplay backdrops
      with **`data-ui-id` / `data-ui-label` / `data-ui-widget`** hierarchy to the **Game UI & HUD Previewer**
-     (`Layers`, `↑ Parent / ↓ Child`, inline chat chips, `Box-Model + WCAG`, `X-Ray`, `All matching`). See `references/studio-and-playtest.md §3`.
+     (`Layers`, `↑ Parent / ↓ Child`, inline chat chips, `Box-Model + WCAG`, `X-Ray`, `All matching`). See `references/studio-views.md §1`.
 4. **Review gate:** run `§7` on every HUD, menu, and Playtest Menu screenshot before showing the streamer.

@@ -1,20 +1,40 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  Backpack,
   Bookmark,
+  BookOpen,
   Check,
   CornerDownRight,
   GripVertical,
+  HeartPulse,
+  Home,
+  Image as ImageIcon,
   Layers,
   MapPin,
+  Maximize2,
+  MessageSquarePlus,
   Mic,
+  Minus,
+  OctagonX,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  Signpost,
+  Sparkles,
+  Swords,
+  Trash2,
+  Trophy,
+  Undo2,
+  Upload,
+  Users,
+  Utensils,
   Volume2,
   VolumeX,
   X,
@@ -76,6 +96,80 @@ interface MechanicRule {
   defaultDirection: string;
 }
 
+type ArrowWeight = 'normal' | 'bold' | 'huge';
+type EdgeRoutingStyle = 'orthogonal' | 'straight' | 'curved';
+type LoopIconKey =
+  | 'story'
+  | 'health'
+  | 'food'
+  | 'crossroads'
+  | 'alert'
+  | 'stop'
+  | 'loot'
+  | 'combat'
+  | 'cast'
+  | 'home'
+  | 'trophy'
+  | 'loop';
+
+const ARROW_WEIGHT_SPEC: Record<
+  ArrowWeight,
+  {
+    strokeWidth: number;
+    litStrokeWidth: number;
+    markerSize: number;
+    refX: number;
+    trimEnd: number;
+    path: string;
+  }
+> = {
+  normal: {
+    strokeWidth: 2.5,
+    litStrokeWidth: 3.75,
+    markerSize: 10,
+    refX: 1.5,
+    trimEnd: 9.5,
+    path: 'M 0 0 L 10 5 L 0 10 z',
+  },
+  bold: {
+    strokeWidth: 4.5,
+    litStrokeWidth: 6,
+    markerSize: 14,
+    refX: 1.5,
+    trimEnd: 13.5,
+    path: 'M 0 0 L 14 7 L 0 14 z',
+  },
+  huge: {
+    strokeWidth: 7,
+    litStrokeWidth: 9,
+    markerSize: 18,
+    refX: 1.5,
+    trimEnd: 17.5,
+    path: 'M 0 0 L 18 9 L 0 18 z',
+  },
+};
+
+const LOOP_ICONS: {
+  key: LoopIconKey;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+  lightCls: string;
+  darkCls: string;
+}[] = [
+  { key: 'story', label: 'Story', Icon: BookOpen, lightCls: 'bg-indigo-50 text-indigo-700', darkCls: 'bg-indigo-950/70 text-indigo-200' },
+  { key: 'health', label: 'Status', Icon: HeartPulse, lightCls: 'bg-rose-50 text-rose-700', darkCls: 'bg-rose-950/70 text-rose-200' },
+  { key: 'food', label: 'Supply', Icon: Utensils, lightCls: 'bg-amber-50 text-amber-700', darkCls: 'bg-amber-950/70 text-amber-200' },
+  { key: 'crossroads', label: 'Choice', Icon: Signpost, lightCls: 'bg-yellow-50 text-yellow-800', darkCls: 'bg-yellow-950/70 text-yellow-200' },
+  { key: 'alert', label: 'Event', Icon: AlertTriangle, lightCls: 'bg-orange-50 text-orange-700', darkCls: 'bg-orange-950/70 text-orange-200' },
+  { key: 'stop', label: 'Stop', Icon: OctagonX, lightCls: 'bg-red-50 text-red-700', darkCls: 'bg-red-950/70 text-red-200' },
+  { key: 'loot', label: 'Gear', Icon: Backpack, lightCls: 'bg-sky-50 text-sky-700', darkCls: 'bg-sky-950/70 text-sky-200' },
+  { key: 'combat', label: 'Action', Icon: Swords, lightCls: 'bg-slate-100 text-slate-800', darkCls: 'bg-slate-800 text-slate-100' },
+  { key: 'cast', label: 'Cast', Icon: Users, lightCls: 'bg-violet-50 text-violet-700', darkCls: 'bg-violet-950/70 text-violet-200' },
+  { key: 'home', label: 'Base', Icon: Home, lightCls: 'bg-emerald-50 text-emerald-700', darkCls: 'bg-emerald-950/70 text-emerald-200' },
+  { key: 'trophy', label: 'Win', Icon: Trophy, lightCls: 'bg-emerald-50 text-emerald-700', darkCls: 'bg-emerald-950/70 text-emerald-200' },
+  { key: 'loop', label: 'Loop', Icon: RefreshCw, lightCls: 'bg-cyan-50 text-cyan-700', darkCls: 'bg-cyan-950/70 text-cyan-200' },
+];
+
 interface StoryNode {
   id: string;
   kind: string;
@@ -84,6 +178,7 @@ interface StoryNode {
   title: string;
   subtitle: string;
   image: string;
+  iconKey?: LoopIconKey;
   x: number;
   y: number;
   defaultDirection: string;
@@ -428,35 +523,172 @@ function buildInitialEdges(game: GameId): StoryEdge[] {
   ];
 }
 
-function getPortPoint(node: StoryNode, port: 'right' | 'bottom' | 'left' | 'top') {
+type PortSide = 'right' | 'bottom' | 'left' | 'top';
+
+function getPortPoint(node: StoryNode, port: PortSide) {
   if (port === 'right') return { x: node.x + NODE_W, y: node.y + NODE_H / 2 };
   if (port === 'left') return { x: node.x, y: node.y + NODE_H / 2 };
   if (port === 'bottom') return { x: node.x + NODE_W / 2, y: node.y + NODE_H };
   return { x: node.x + NODE_W / 2, y: node.y };
 }
 
-function buildEdgePath(fromNode: StoryNode, toNode: StoryNode, preferredPort: 'right' | 'bottom'): string {
-  const dx = toNode.x - fromNode.x;
-  const dy = toNode.y - fromNode.y;
+function getPortOutward(port: PortSide): { x: number; y: number } {
+  if (port === 'right') return { x: 1, y: 0 };
+  if (port === 'left') return { x: -1, y: 0 };
+  if (port === 'bottom') return { x: 0, y: 1 };
+  return { x: 0, y: -1 };
+}
 
-  const isVertical =
-    preferredPort === 'bottom'
-      ? Math.abs(dy) > 90 && Math.abs(dx) < NODE_W * 0.85
-      : Math.abs(dy) > NODE_H && Math.abs(dx) < 120;
+function chooseEdgePorts(
+  fromNode: StoryNode,
+  toNode: StoryNode,
+  preferredPort: 'right' | 'bottom'
+): { startPort: PortSide; endPort: PortSide } {
+  const fcx = fromNode.x + NODE_W / 2;
+  const fcy = fromNode.y + NODE_H / 2;
+  const tcx = toNode.x + NODE_W / 2;
+  const tcy = toNode.y + NODE_H / 2;
+  const dx = tcx - fcx;
+  const dy = tcy - fcy;
 
-  if (isVertical) {
-    const start = dy >= 0 ? getPortPoint(fromNode, 'bottom') : getPortPoint(fromNode, 'top');
-    const end = dy >= 0 ? getPortPoint(toNode, 'top') : getPortPoint(toNode, 'bottom');
-    const midY = (start.y + end.y) / 2;
-    return `M ${start.x} ${start.y} C ${start.x} ${midY}, ${end.x} ${midY}, ${end.x} ${end.y}`;
+  if (Math.abs(dy) >= Math.abs(dx) * 1.15) {
+    return dy >= 0
+      ? { startPort: 'bottom', endPort: 'top' }
+      : { startPort: 'top', endPort: 'bottom' };
+  }
+  if (Math.abs(dx) >= Math.abs(dy) * 1.15) {
+    return dx >= 0
+      ? { startPort: 'right', endPort: 'left' }
+      : { startPort: 'left', endPort: 'right' };
+  }
+  if (preferredPort === 'bottom') {
+    return dy >= 0
+      ? { startPort: 'bottom', endPort: 'top' }
+      : { startPort: 'top', endPort: 'bottom' };
+  }
+  return dx >= 0
+    ? { startPort: 'right', endPort: 'left' }
+    : { startPort: 'left', endPort: 'right' };
+}
+
+function buildRoundedOrthogonalPath(pts: { x: number; y: number }[], radius = 12): string {
+  if (pts.length < 2) return '';
+  const cleaned: { x: number; y: number }[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = cleaned[cleaned.length - 1];
+    if (Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y) > 1) {
+      cleaned.push(pts[i]);
+    }
+  }
+  if (cleaned.length < 2) return '';
+  let d = `M ${cleaned[0].x} ${cleaned[0].y}`;
+  for (let i = 1; i < cleaned.length - 1; i++) {
+    const prev = cleaned[i - 1];
+    const curr = cleaned[i];
+    const next = cleaned[i + 1];
+    const len1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const len2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const r = Math.min(radius, len1 / 2, len2 / 2);
+    if (r < 1) {
+      d += ` L ${curr.x} ${curr.y}`;
+      continue;
+    }
+    const p1x = curr.x - ((curr.x - prev.x) / len1) * r;
+    const p1y = curr.y - ((curr.y - prev.y) / len1) * r;
+    const p2x = curr.x + ((next.x - curr.x) / len2) * r;
+    const p2y = curr.y + ((next.y - curr.y) / len2) * r;
+    d += ` L ${p1x} ${p1y} Q ${curr.x} ${curr.y} ${p2x} ${p2y}`;
+  }
+  const last = cleaned[cleaned.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+function buildEdgePath(
+  fromNode: StoryNode,
+  toNode: StoryNode,
+  preferredPort: 'right' | 'bottom',
+  routing: EdgeRoutingStyle,
+  trimEnd: number
+): string {
+  const { startPort, endPort } = chooseEdgePorts(fromNode, toNode, preferredPort);
+  const start = getPortPoint(fromNode, startPort);
+  const rawEnd = getPortPoint(toNode, endPort);
+
+  if (routing === 'straight') {
+    const vx = rawEnd.x - start.x;
+    const vy = rawEnd.y - start.y;
+    const len = Math.max(1, Math.hypot(vx, vy));
+    const endX = rawEnd.x - (vx / len) * Math.min(trimEnd, len * 0.45);
+    const endY = rawEnd.y - (vy / len) * Math.min(trimEnd, len * 0.45);
+    return `M ${start.x} ${start.y} L ${endX} ${endY}`;
   }
 
-  const start = dx >= -40 ? getPortPoint(fromNode, 'right') : getPortPoint(fromNode, 'left');
-  const end = dx >= -40 ? getPortPoint(toNode, 'left') : getPortPoint(toNode, 'right');
-  const ctrl = Math.max(48, Math.abs(end.x - start.x) * 0.45);
-  const c1x = dx >= -40 ? start.x + ctrl : start.x - ctrl;
-  const c2x = dx >= -40 ? end.x - ctrl : end.x + ctrl;
-  return `M ${start.x} ${start.y} C ${c1x} ${start.y}, ${c2x} ${end.y}, ${end.x} ${end.y}`;
+  const endDir = getPortOutward(endPort);
+  const trimmedEnd = {
+    x: rawEnd.x + endDir.x * trimEnd,
+    y: rawEnd.y + endDir.y * trimEnd,
+  };
+
+  if (routing === 'orthogonal') {
+    const isStartHoriz = startPort === 'left' || startPort === 'right';
+    const isEndHoriz = endPort === 'left' || endPort === 'right';
+    const stub = 22;
+    const sDir = getPortOutward(startPort);
+
+    if (isStartHoriz && isEndHoriz) {
+      const midX = (start.x + trimmedEnd.x) / 2;
+      const forwardOk =
+        (startPort === 'right' && rawEnd.x > start.x + 8) ||
+        (startPort === 'left' && rawEnd.x < start.x - 8);
+      if (forwardOk) {
+        return buildRoundedOrthogonalPath([
+          start,
+          { x: midX, y: start.y },
+          { x: midX, y: trimmedEnd.y },
+          trimmedEnd,
+        ]);
+      }
+      const busY = Math.max(fromNode.y, toNode.y) + NODE_H + 32;
+      return buildRoundedOrthogonalPath([
+        start,
+        { x: start.x + sDir.x * stub, y: start.y },
+        { x: start.x + sDir.x * stub, y: busY },
+        { x: rawEnd.x + endDir.x * (trimEnd + stub), y: busY },
+        { x: rawEnd.x + endDir.x * (trimEnd + stub), y: trimmedEnd.y },
+        trimmedEnd,
+      ]);
+    }
+
+    if (!isStartHoriz && !isEndHoriz) {
+      const midY = (start.y + trimmedEnd.y) / 2;
+      return buildRoundedOrthogonalPath([
+        start,
+        { x: start.x, y: midY },
+        { x: trimmedEnd.x, y: midY },
+        trimmedEnd,
+      ]);
+    }
+
+    return buildRoundedOrthogonalPath([
+      start,
+      isStartHoriz
+        ? { x: trimmedEnd.x, y: start.y }
+        : { x: start.x, y: trimmedEnd.y },
+      trimmedEnd,
+    ]);
+  }
+
+  // Smooth cubic Bezier ('curved')
+  const isHoriz = startPort === 'left' || startPort === 'right';
+  if (!isHoriz) {
+    const midY = (start.y + trimmedEnd.y) / 2;
+    return `M ${start.x} ${start.y} C ${start.x} ${midY}, ${trimmedEnd.x} ${midY}, ${trimmedEnd.x} ${trimmedEnd.y}`;
+  }
+  const ctrl = Math.max(48, Math.abs(trimmedEnd.x - start.x) * 0.45);
+  const c1x = startPort === 'right' ? start.x + ctrl : start.x - ctrl;
+  const c2x = endPort === 'left' ? trimmedEnd.x - ctrl : trimmedEnd.x + ctrl;
+  return `M ${start.x} ${start.y} C ${c1x} ${start.y}, ${c2x} ${trimmedEnd.y}, ${trimmedEnd.x} ${trimmedEnd.y}`;
 }
 
 function findOpenNodePosition(existing: StoryNode[]): { x: number; y: number } {
@@ -597,6 +829,24 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
   const [showQuickTips, setShowQuickTips] = useState<boolean>(true);
 
+  // Visual gameplay loop controls: bold attached arrows, routing, zoom & whole-loop feedback
+  const [arrowWeight, setArrowWeight] = useState<ArrowWeight>('bold');
+  const [edgeRouting, setEdgeRouting] = useState<EdgeRoutingStyle>('orthogonal');
+  const [zoom, setZoom] = useState<number>(1);
+  const [loopFeedbackOpen, setLoopFeedbackOpen] = useState<boolean>(false);
+  const [loopSegments, setLoopSegments] = useState<InlinePromptSegment[]>(() =>
+    buildSegmentsForText('Adjust the loop steps, icons, or arrow flow here.')
+  );
+  const [visualPickerOpen, setVisualPickerOpen] = useState<boolean>(false);
+  const [undoSnapshot, setUndoSnapshot] = useState<{
+    nodes: StoryNode[];
+    edges: StoryEdge[];
+    label: string;
+  } | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const nodeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const objectUrlsRef = useRef<string[]>([]);
+
   // Inline editing for newly added (or renamed) nodes & mechanics rules
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
@@ -692,11 +942,43 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     setDictateActive(false);
     setJumpFeedback(false);
     setJustQueued(false);
+    setLoopFeedbackOpen(false);
+    setVisualPickerOpen(false);
+    setUndoSnapshot(null);
+    setZoom(1);
+    objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    objectUrlsRef.current = [];
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
   }, [activeGame]);
+
+  // Ctrl+Z undo for Clear / Arrange Loop when not editing text
+  useEffect(() => {
+    if (!undoSnapshot) return;
+    const onUndoKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const el = document.activeElement as HTMLElement | null;
+        if (
+          el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setNodes(undoSnapshot.nodes);
+        setEdges(undoSnapshot.edges);
+        const restoredLabel = undoSnapshot.label;
+        setUndoSnapshot(null);
+        showToast(`Undid ${restoredLabel}`);
+      }
+    };
+    window.addEventListener('keydown', onUndoKey);
+    return () => window.removeEventListener('keydown', onUndoKey);
+  }, [undoSnapshot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Close walkthrough or cancel pending edge connection on Esc
   useEffect(() => {
@@ -719,13 +1001,13 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [playNodeId, connectingFrom]);
 
-  // Global mousemove / mouseup listeners for smooth Story Node dragging (16px snap)
+  // Global mousemove / mouseup listeners for zoom-safe Story Node dragging (16px snap)
   useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
       const ds = dragStateRef.current;
       if (ds) {
-        const dx = e.clientX - ds.startClientX;
-        const dy = e.clientY - ds.startClientY;
+        const dx = (e.clientX - ds.startClientX) / zoom;
+        const dy = (e.clientY - ds.startClientY) / zoom;
         if (!ds.moved && Math.hypot(dx, dy) > 4) {
           ds.moved = true;
           setDraggingNodeId(ds.nodeId);
@@ -741,8 +1023,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
 
       if (connectingFrom && boardRef.current) {
         const rect = boardRef.current.getBoundingClientRect();
-        const cx = e.clientX - rect.left;
-        const cy = e.clientY - rect.top;
+        const cx = (e.clientX - rect.left) / zoom;
+        const cy = (e.clientY - rect.top) / zoom;
         setConnectingFrom((prev) => (prev ? { ...prev, cursorX: cx, cursorY: cy } : null));
       }
     };
@@ -771,7 +1053,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [connectingFrom, hoveredTargetNodeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connectingFrom, hoveredTargetNodeId, zoom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (masterMuted && audioRef.current) {
@@ -789,6 +1071,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
         void synthCtxRef.current.close().catch(() => {});
         synthCtxRef.current = null;
       }
+      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      objectUrlsRef.current = [];
     };
   }, []);
 
@@ -999,15 +1283,91 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     setActiveEdgeKeys([]);
   };
 
+  const fitAllToNodes = (list: StoryNode[]) => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller || list.length === 0) {
+      setZoom(1);
+      return;
+    }
+    const maxX = Math.max(960, ...list.map((n) => n.x + NODE_W + 64));
+    const maxY = Math.max(528, ...list.map((n) => n.y + NODE_H + 64));
+    const availW = Math.max(320, scroller.clientWidth - 40);
+    const availH = Math.max(240, scroller.clientHeight - 40);
+    const nextZoom = Math.max(0.4, Math.min(1.2, Math.min(availW / maxX, availH / maxY)));
+    setZoom(Number(nextZoom.toFixed(2)));
+  };
+
+  const handleArrangeLoop = () => {
+    if (nodes.length === 0) return;
+    setUndoSnapshot({ nodes, edges, label: 'arrange loop' });
+    const count = nodes.length;
+    const rx = Math.max(290, Math.round(count * 56));
+    const ry = Math.max(200, Math.round(count * 38));
+    const cx = rx + 64;
+    const cy = ry + 48;
+    const arranged = nodes.map((n, idx) => {
+      const angle = -Math.PI / 2 + (idx / count) * Math.PI * 2;
+      return {
+        ...n,
+        x: snapToGrid(cx + Math.cos(angle) * rx - NODE_W / 2),
+        y: snapToGrid(cy + Math.sin(angle) * ry - NODE_H / 2),
+      };
+    });
+    setNodes(arranged);
+    fitAllToNodes(arranged);
+    showToast('Arranged as a visual loop — Ctrl+Z to undo');
+  };
+
+  const handleClearBoard = () => {
+    if (nodes.length === 0 && edges.length === 0) return;
+    setUndoSnapshot({ nodes, edges, label: 'clear board' });
+    setNodes([]);
+    setEdges([]);
+    setSelectedNodeId(null);
+    setPlayNodeId(null);
+    setConnectingFrom(null);
+    showToast('Board cleared (game files untouched) — Ctrl+Z to undo');
+  };
+
+  const handleUndoSnapshot = () => {
+    if (!undoSnapshot) return;
+    setNodes(undoSnapshot.nodes);
+    setEdges(undoSnapshot.edges);
+    const label = undoSnapshot.label;
+    setUndoSnapshot(null);
+    showToast(`Undid ${label}`);
+  };
+
+  const handleRemoveEdge = (edgeId: string) => {
+    setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+    showToast('Removed arrow');
+  };
+
+  const handleUploadNodeVisual = (nodeId: string, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    const url = URL.createObjectURL(file);
+    objectUrlsRef.current.push(url);
+    setNodes((prev) =>
+      prev.map((n) => (n.id === nodeId ? { ...n, image: url, iconKey: undefined } : n))
+    );
+    setVisualPickerOpen(false);
+    showToast('Updated node screenshot');
+  };
+
   const activeSegments: InlinePromptSegment[] =
-    activeView === 'story' && selectedNode
-      ? nodeSegmentsMap[selectedNode.id] ?? buildSegmentsForText(selectedNode.defaultDirection)
-      : activeView === 'mechanics' && selectedRule
-        ? ruleSegmentsMap[selectedRule.id] ?? buildSegmentsForText(selectedRule.defaultDirection)
-        : [];
+    activeView === 'story' && loopFeedbackOpen && !selectedNode
+      ? loopSegments
+      : activeView === 'story' && selectedNode
+        ? nodeSegmentsMap[selectedNode.id] ?? buildSegmentsForText(selectedNode.defaultDirection)
+        : activeView === 'mechanics' && selectedRule
+          ? ruleSegmentsMap[selectedRule.id] ?? buildSegmentsForText(selectedRule.defaultDirection)
+          : [];
 
   const handleSegmentsChange = (next: InlinePromptSegment[]) => {
-    if (activeView === 'story' && selectedNode) {
+    if (activeView === 'story' && loopFeedbackOpen && !selectedNode) {
+      setLoopSegments(next);
+    } else if (activeView === 'story' && selectedNode) {
       setNodeSegmentsMap((prev) => ({ ...prev, [selectedNode.id]: next }));
     } else if (activeView === 'mechanics' && selectedRule) {
       setRuleSegmentsMap((prev) => ({ ...prev, [selectedRule.id]: next }));
@@ -1032,17 +1392,28 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
       .filter((s) => s.type === 'media' && s.mediaName)
       .map((s) => ({ name: s.mediaName!, previewUrl: s.mediaUrl }));
 
-    if (activeView === 'story' && selectedNode) {
+    if (activeView === 'story' && loopFeedbackOpen && !selectedNode) {
+      onAddToReviewQueue({
+        targetId: `${activeGame}-gameplay-loop`,
+        targetName: 'Entire Gameplay Loop',
+        tab: 'systems' as StudioTab,
+        note: `[Entire Gameplay Loop] ${note}`,
+        attachments: segAttachments,
+        action: 'note',
+      });
+    } else if (activeView === 'story' && selectedNode) {
       const label = selectedNode.title || 'Untitled Story Event';
       onAddToReviewQueue({
         targetId: selectedNode.id,
         targetName: label,
-        tab: 'bible' as StudioTab,
+        tab: 'systems' as StudioTab,
         note: `[${label}] ${note}`,
         attachments:
           segAttachments.length > 0
             ? segAttachments
-            : [{ name: `${selectedNode.id}.webp`, previewUrl: selectedNode.image }],
+            : selectedNode.iconKey
+              ? []
+              : [{ name: `${selectedNode.id}.webp`, previewUrl: selectedNode.image }],
         action: 'note',
       });
     } else if (activeView === 'mechanics' && selectedRule) {
@@ -1051,7 +1422,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
       onAddToReviewQueue({
         targetId: selectedRule.id,
         targetName: whenLabel,
-        tab: 'bible' as StudioTab,
+        tab: 'systems' as StudioTab,
         note: `[When: ${whenLabel} -> ${thenLabel}] ${note}`,
         attachments: segAttachments,
         action: 'note',
@@ -1121,10 +1492,16 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
   );
 
   const showSelectionCard =
-    (activeView === 'story' && selectedNode !== null) ||
+    (activeView === 'story' && (selectedNode !== null || loopFeedbackOpen)) ||
     (activeView === 'mechanics' && selectedRule !== null);
 
   const showRightColumn = showSelectionCard || showQuickTips;
+
+  const arrowSpec = ARROW_WEIGHT_SPEC[arrowWeight];
+  const selectedOutgoingEdges = useMemo(
+    () => (selectedNode ? edges.filter((e) => e.fromId === selectedNode.id) : []),
+    [edges, selectedNode]
+  );
 
   // Dynamic board dimensions expanding smoothly when nodes are dragged or added
   const boardWidth = useMemo(
@@ -1559,9 +1936,36 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
             </span>
           </button>
 
+          {activeView === 'story' && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedNodeId(null);
+                setVisualPickerOpen(false);
+                setLoopFeedbackOpen((v) => !v || selectedNodeId !== null);
+                setJustQueued(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                loopFeedbackOpen && !selectedNodeId
+                  ? darkMode
+                    ? 'border-sky-500/70 bg-sky-950/70 text-sky-200'
+                    : 'border-sky-300 bg-sky-50 text-sky-900'
+                  : darkMode
+                    ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    : 'border-[#e5e7eb] bg-[#f8f9fb] text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]'
+              }`}
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+              <span>Loop Feedback</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={handleAddItem}
+            onClick={() => {
+              setLoopFeedbackOpen(false);
+              handleAddItem();
+            }}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
               darkMode
                 ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
@@ -1574,7 +1978,123 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
         </div>
       </div>
 
-      {/* Honest Moment Bookmark / Connection Toast Pill */}
+      {/* Compact Visual Loop Controls Strip (Story view only) */}
+      {activeView === 'story' && (
+        <div
+          className={`shrink-0 border-b px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${
+            darkMode
+              ? 'bg-slate-900/70 border-slate-800 text-slate-300'
+              : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#4b5563]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <span className={mutedCls}>Lines</span>
+              <div className={`flex items-center p-0.5 rounded-md border ${wellCls}`}>
+                {(
+                  [
+                    { id: 'orthogonal', label: 'Clean' },
+                    { id: 'straight', label: 'Straight' },
+                    { id: 'curved', label: 'Curved' },
+                  ] as { id: EdgeRoutingStyle; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setEdgeRouting(opt.id)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      edgeRouting === opt.id
+                        ? darkMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-white text-[#111827] shadow-2xs ring-1 ring-[#e5e7eb]'
+                        : mutedCls
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className={mutedCls}>Arrows</span>
+              <div className={`flex items-center p-0.5 rounded-md border ${wellCls}`}>
+                {(
+                  [
+                    { id: 'normal', label: 'Normal' },
+                    { id: 'bold', label: 'Bold' },
+                    { id: 'huge', label: 'Huge' },
+                  ] as { id: ArrowWeight; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setArrowWeight(opt.id)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      arrowWeight === opt.id
+                        ? darkMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-white text-[#111827] shadow-2xs ring-1 ring-[#e5e7eb]'
+                        : mutedCls
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleArrangeLoop}
+              disabled={nodes.length === 0}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                darkMode
+                  ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  : 'border-[#d1d5db] bg-white text-[#111827] hover:bg-[#f3f4f6]'
+              }`}
+            >
+              <RefreshCw className="w-3 h-3 shrink-0" />
+              <span>Arrange Loop</span>
+            </button>
+
+            {undoSnapshot && (
+              <button
+                type="button"
+                onClick={handleUndoSnapshot}
+                title={`Undo ${undoSnapshot.label} (Ctrl+Z)`}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'border-sky-500/60 bg-sky-950/70 text-sky-200 hover:bg-sky-900/70'
+                    : 'border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100'
+                }`}
+              >
+                <Undo2 className="w-3 h-3 shrink-0" />
+                <span>Undo</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleClearBoard}
+              disabled={nodes.length === 0 && edges.length === 0}
+              title="Clear board without touching game files (Ctrl+Z to undo)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                darkMode
+                  ? 'border-slate-700 bg-slate-800 text-rose-300 hover:bg-rose-950/50 hover:border-rose-500/50'
+                  : 'border-[#e5e7eb] bg-white text-rose-700 hover:bg-rose-50 hover:border-rose-200'
+              }`}
+            >
+              <Trash2 className="w-3 h-3 shrink-0" />
+              <span>Clear</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Honest Moment Bookmark / Connection / Undo Toast Pill */}
       {statusToast && (
         <div
           role="status"
@@ -1589,14 +2109,26 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
             <Bookmark className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
             <span>{statusToast}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setStatusToast(null)}
-            aria-label="Dismiss status message"
-            className="opacity-70 hover:opacity-100 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {undoSnapshot && (
+              <button
+                type="button"
+                onClick={handleUndoSnapshot}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-[11px] font-semibold cursor-pointer"
+              >
+                <Undo2 className="w-3 h-3" />
+                <span>Undo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStatusToast(null)}
+              aria-label="Dismiss status message"
+              className="opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1608,64 +2140,133 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
           >
             {/* FULL-WIDTH CLEAN DOT-GRID GRAPH */}
             <div
+              ref={scrollContainerRef}
               className={`flex-1 min-w-0 min-h-0 overflow-auto rounded-xl border canvas-dot-grid flex p-4 ${
                 darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-[#e5e7eb] bg-[#fafbfc]'
               }`}
             >
+              {nodes.length === 0 ? (
+                <div className="m-auto flex flex-col items-center gap-3 text-center px-6 py-8">
+                  <p className={`text-[13px] font-medium ${darkMode ? 'text-slate-200' : 'text-[#111827]'}`}>
+                    Empty loop board — your game files are untouched.
+                  </p>
+                  <p className={`text-[12px] max-w-sm ${mutedCls}`}>
+                    Dictate your loop in Codex, add cards below, or undo to restore the previous layout.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAddItem}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer ${
+                        darkMode
+                          ? 'bg-white text-slate-900 hover:bg-slate-200'
+                          : 'bg-[#111827] text-white hover:bg-[#1f2937]'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add first card</span>
+                    </button>
+                    {undoSnapshot && (
+                      <button
+                        type="button"
+                        onClick={handleUndoSnapshot}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[12px] font-medium cursor-pointer ${
+                          darkMode
+                            ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                            : 'border-[#d1d5db] bg-white text-[#111827] hover:bg-[#f3f4f6]'
+                        }`}
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>Undo clear</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+              <div
+                className="relative shrink-0 m-auto"
+                style={{
+                  width: `${Math.round(boardWidth * zoom)}px`,
+                  height: `${Math.round(boardHeight * zoom)}px`,
+                }}
+              >
               <div
                 ref={boardRef}
-                className="relative shrink-0 m-auto"
-                style={{ width: `${boardWidth}px`, height: `${boardHeight}px` }}
+                className="relative shrink-0"
+                style={{
+                  width: `${boardWidth}px`,
+                  height: `${boardHeight}px`,
+                  transform: `scale(${zoom})`,
+                  transformOrigin: 'top left',
+                }}
               >
-                {/* Live Dynamic SVG Bezier Edges + Live Connection Preview Wire */}
+                {/* Live Dynamic Bold SVG Arrows + Live Connection Preview Wire */}
                 <svg
                   viewBox={`0 0 ${boardWidth} ${boardHeight}`}
                   className="absolute inset-0 w-full h-full pointer-events-none"
                   aria-hidden="true"
                 >
                   <defs>
-                    <marker
-                      id="sys-arrow"
-                      markerWidth="8"
-                      markerHeight="8"
-                      refX="6"
-                      refY="4"
-                      orient="auto"
-                    >
-                      <path d="M 1 1 L 7 4 L 1 7 z" fill={darkMode ? '#94a3b8' : '#9ca3af'} />
-                    </marker>
-                    <marker
-                      id="sys-arrow-lit"
-                      markerWidth="8"
-                      markerHeight="8"
-                      refX="6"
-                      refY="4"
-                      orient="auto"
-                    >
-                      <path d="M 1 1 L 7 4 L 1 7 z" fill={darkMode ? '#f8fafc' : '#111827'} />
-                    </marker>
+                    {(
+                      [
+                        { id: 'default', color: darkMode ? '#94a3b8' : '#4b5563' },
+                        { id: 'lit', color: darkMode ? '#f8fafc' : '#111827' },
+                        { id: 'amber', color: '#f59e0b' },
+                        { id: 'emerald', color: '#10b981' },
+                        { id: 'rose', color: '#f43f5e' },
+                      ] as { id: string; color: string }[]
+                    ).map((m) => (
+                      <marker
+                        key={`${m.id}-${arrowWeight}`}
+                        id={`sys-arrow-${m.id}-${arrowWeight}`}
+                        markerUnits="userSpaceOnUse"
+                        markerWidth={arrowSpec.markerSize}
+                        markerHeight={arrowSpec.markerSize}
+                        refX={arrowSpec.refX}
+                        refY={arrowSpec.markerSize / 2}
+                        orient="auto"
+                      >
+                        <path d={arrowSpec.path} fill={m.color} />
+                      </marker>
+                    ))}
                   </defs>
 
                   {edges.map((edge) => {
                     const fromNode = nodes.find((n) => n.id === edge.fromId);
                     const toNode = nodes.find((n) => n.id === edge.toId);
                     if (!fromNode || !toNode) return null;
-                    const d = buildEdgePath(fromNode, toNode, edge.fromPort);
+                    const d = buildEdgePath(
+                      fromNode,
+                      toNode,
+                      edge.fromPort,
+                      edgeRouting,
+                      arrowSpec.trimEnd
+                    );
                     const lit = isEdgeLit(edge.key);
-                    const strokeColor =
+                    const markerTone =
                       edge.tone === 'amber'
-                        ? '#f59e0b'
+                        ? 'amber'
                         : edge.tone === 'emerald'
-                          ? '#10b981'
+                          ? 'emerald'
                           : edge.tone === 'rose'
-                            ? '#f43f5e'
+                            ? 'rose'
                             : lit
+                              ? 'lit'
+                              : 'default';
+                    const strokeColor =
+                      markerTone === 'amber'
+                        ? '#f59e0b'
+                        : markerTone === 'emerald'
+                          ? '#10b981'
+                          : markerTone === 'rose'
+                            ? '#f43f5e'
+                            : markerTone === 'lit'
                               ? darkMode
                                 ? '#f8fafc'
                                 : '#111827'
                               : darkMode
-                                ? '#64748b'
-                                : '#6b7280';
+                                ? '#94a3b8'
+                                : '#4b5563';
 
                     const edgeMatchesFilter =
                       !isStoryFilterActive ||
@@ -1678,9 +2279,15 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                         fill="none"
                         stroke={strokeColor}
                         strokeOpacity={edgeMatchesFilter ? 1 : 0.18}
-                        strokeWidth={lit ? '3' : '1.85'}
-                        strokeDasharray={edge.dashed && !lit ? '5 4' : undefined}
-                        markerEnd={lit ? 'url(#sys-arrow-lit)' : 'url(#sys-arrow)'}
+                        strokeWidth={lit ? arrowSpec.litStrokeWidth : arrowSpec.strokeWidth}
+                        strokeLinecap="butt"
+                        strokeLinejoin="round"
+                        strokeDasharray={
+                          edge.dashed && !lit
+                            ? `${Math.max(8, arrowSpec.strokeWidth * 2.2)} ${Math.max(6, arrowSpec.strokeWidth * 1.4)}`
+                            : undefined
+                        }
+                        markerEnd={`url(#sys-arrow-${markerTone}-${arrowWeight})`}
                       />
                     );
                   })}
@@ -1698,8 +2305,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                           d={`M ${start.x} ${start.y} C ${midX} ${start.y}, ${midX} ${end.y}, ${end.x} ${end.y}`}
                           fill="none"
                           stroke="#38bdf8"
-                          strokeWidth="2.5"
-                          strokeDasharray="6 4"
+                          strokeWidth="3.5"
+                          strokeDasharray="8 5"
                         />
                       );
                     })()}
@@ -1759,6 +2366,10 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                           setHoveredTargetNodeId(null);
                           return;
                         }
+                        if (selectedNodeId !== node.id) {
+                          setVisualPickerOpen(false);
+                        }
+                        setLoopFeedbackOpen(false);
                         setSelectedNodeId(node.id);
                         setJumpFeedback(false);
                         setJustQueued(false);
@@ -1804,13 +2415,36 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                                     : 'bg-white border-[#e5e7eb] hover:border-[#9ca3af]'
                       }`}
                     >
-                      <div className="relative h-[104px] w-full shrink-0 overflow-hidden rounded-t-[11px] bg-slate-800">
-                        <img
-                          src={node.image}
-                          alt={node.title || 'Story event'}
-                          draggable={false}
-                          className="w-full h-full object-cover pointer-events-none"
-                        />
+                      <div
+                        className={`relative h-[104px] w-full shrink-0 overflow-hidden rounded-t-[11px] flex items-center justify-center ${
+                          node.iconKey
+                            ? (() => {
+                                const iconDef = LOOP_ICONS.find((i) => i.key === node.iconKey);
+                                return iconDef
+                                  ? darkMode
+                                    ? iconDef.darkCls
+                                    : iconDef.lightCls
+                                  : darkMode
+                                    ? 'bg-slate-800 text-slate-100'
+                                    : 'bg-slate-100 text-slate-800';
+                              })()
+                            : 'bg-slate-800'
+                        }`}
+                      >
+                        {node.iconKey ? (
+                          (() => {
+                            const iconDef = LOOP_ICONS.find((i) => i.key === node.iconKey);
+                            const IconComp = iconDef?.Icon ?? RefreshCw;
+                            return <IconComp className="w-11 h-11 pointer-events-none" />;
+                          })()
+                        ) : (
+                          <img
+                            src={node.image}
+                            alt={node.title || 'Story event'}
+                            draggable={false}
+                            className="w-full h-full object-cover pointer-events-none"
+                          />
+                        )}
                         <span
                           className={`absolute top-2 left-2 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${tonePillCls(
                             node.tone
@@ -1836,6 +2470,22 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                             </span>
                           )}
                         </div>
+
+                        <button
+                          type="button"
+                          data-node-action="visual"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLoopFeedbackOpen(false);
+                            setSelectedNodeId(node.id);
+                            setVisualPickerOpen(true);
+                          }}
+                          title="Change card visual (screenshot or icon)"
+                          aria-label={`Change visual for ${node.title || 'event'}`}
+                          className="absolute bottom-1.5 left-1.5 p-1 rounded bg-slate-950/70 hover:bg-slate-950/90 text-slate-100 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                        >
+                          <ImageIcon className="w-3 h-3" />
+                        </button>
 
                         <span
                           className="absolute bottom-1.5 right-1.5 p-0.5 rounded bg-slate-950/65 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"
@@ -2002,7 +2652,58 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                   );
                 })}
               </div>
+              </div>
+              )}
             </div>
+
+            {/* Bottom-right Zoom & Fit All Bar */}
+            {nodes.length > 0 && (
+              <div
+                className={`absolute bottom-3 right-3 z-20 flex items-center gap-0.5 p-1 rounded-lg border shadow-sm text-[11px] font-medium ${
+                  darkMode
+                    ? 'bg-slate-900/95 border-slate-700 text-slate-200'
+                    : 'bg-white/95 border-[#e5e7eb] text-[#111827]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                  className={`p-1 rounded cursor-pointer ${
+                    darkMode ? 'hover:bg-slate-800' : 'hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="px-1.5 tabular-nums min-w-[40px] text-center">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                  className={`p-1 rounded cursor-pointer ${
+                    darkMode ? 'hover:bg-slate-800' : 'hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+                <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-slate-700' : 'bg-[#e5e7eb]'}`} />
+                <button
+                  type="button"
+                  onClick={() => fitAllToNodes(nodes)}
+                  title="Fit entire loop into view"
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer whitespace-nowrap ${
+                    darkMode ? 'hover:bg-slate-800' : 'hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Fit All</span>
+                </button>
+              </div>
+            )}
 
             {/* Active Filter Readout Pill over Story Graph */}
             {isStoryFilterActive && (
@@ -2434,16 +3135,21 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                       }`}
                     />
                     <span className="text-[12.5px] font-semibold tracking-[-0.01em] truncate">
-                      {activeView === 'story' && selectedNode
-                        ? selectedNode.title || 'Untitled Event'
-                        : selectedRule?.when || 'Custom Rule'}
+                      {activeView === 'story' && loopFeedbackOpen && !selectedNode
+                        ? 'Entire Gameplay Loop'
+                        : activeView === 'story' && selectedNode
+                          ? selectedNode.title || 'Untitled Event'
+                          : selectedRule?.when || 'Custom Rule'}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeView === 'story') setSelectedNodeId(null);
-                      else setSelectedRuleId(null);
+                      if (activeView === 'story') {
+                        setSelectedNodeId(null);
+                        setLoopFeedbackOpen(false);
+                        setVisualPickerOpen(false);
+                      } else setSelectedRuleId(null);
                     }}
                     title="Close panel"
                     aria-label="Close panel"
@@ -2458,31 +3164,195 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                 </div>
 
                 <div className="p-3.5 space-y-3">
-                  {activeView === 'story' && selectedNode ? (
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openMediaLightbox({
-                            src: selectedNode.image,
-                            title: selectedNode.title || 'Story Event',
-                            subtitle: selectedNode.subtitle,
-                          })
-                        }
-                        title="Click to inspect image"
-                        className="w-11 h-9 rounded-lg overflow-hidden border border-black/10 shrink-0 cursor-zoom-in"
-                      >
-                        <img
-                          src={selectedNode.image}
-                          alt={selectedNode.title || 'Story Event'}
-                          className="w-full h-full object-cover"
-                        />
-                      </button>
-                      <div className="min-w-0">
-                        <div className={`text-[11.5px] leading-snug truncate ${mutedCls}`}>
-                          {selectedNode.subtitle}
+                  {activeView === 'story' && loopFeedbackOpen && !selectedNode ? (
+                    <p className={`text-[11.5px] leading-snug ${mutedCls}`}>
+                      Leave notes or drop screenshots for the overall gameplay loop — changes apply in Story &amp; Rules without touching your game files until reviewed.
+                    </p>
+                  ) : activeView === 'story' && selectedNode ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2.5">
+                        {selectedNode.iconKey ? (
+                          <div
+                            className={`w-11 h-9 rounded-lg border border-black/10 shrink-0 flex items-center justify-center ${(() => {
+                              const def = LOOP_ICONS.find((i) => i.key === selectedNode.iconKey);
+                              return def
+                                ? darkMode
+                                  ? def.darkCls
+                                  : def.lightCls
+                                : darkMode
+                                  ? 'bg-slate-800 text-slate-100'
+                                  : 'bg-slate-100 text-slate-800';
+                            })()}`}
+                          >
+                            {(() => {
+                              const def = LOOP_ICONS.find((i) => i.key === selectedNode.iconKey);
+                              const IconComp = def?.Icon ?? RefreshCw;
+                              return <IconComp className="w-4 h-4" />;
+                            })()}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMediaLightbox({
+                                src: selectedNode.image,
+                                title: selectedNode.title || 'Story Event',
+                                subtitle: selectedNode.subtitle,
+                              })
+                            }
+                            title="Click to inspect image"
+                            className="w-11 h-9 rounded-lg overflow-hidden border border-black/10 shrink-0 cursor-zoom-in"
+                          >
+                            <img
+                              src={selectedNode.image}
+                              alt={selectedNode.title || 'Story Event'}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className={`text-[11.5px] leading-snug truncate ${mutedCls}`}>
+                            {selectedNode.subtitle}
+                          </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setVisualPickerOpen((v) => !v)}
+                          className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                            visualPickerOpen
+                              ? darkMode
+                                ? 'border-sky-500/60 bg-sky-950/70 text-sky-200'
+                                : 'border-sky-300 bg-sky-50 text-sky-900'
+                              : darkMode
+                                ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                                : 'border-[#e5e7eb] bg-[#f8f9fb] text-[#374151] hover:bg-[#f3f4f6]'
+                          }`}
+                        >
+                          <ImageIcon className="w-3 h-3 shrink-0" />
+                          <span>Visual</span>
+                        </button>
                       </div>
+
+                      {visualPickerOpen && (
+                        <div
+                          className={`rounded-lg border p-2.5 space-y-2 ${
+                            darkMode
+                              ? 'bg-slate-950/70 border-slate-700'
+                              : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                          }`}
+                        >
+                          <input
+                            ref={nodeFileInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              handleUploadNodeVisual(selectedNode.id, e.target.files);
+                              e.target.value = '';
+                            }}
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => nodeFileInputRef.current?.click()}
+                              className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                darkMode
+                                  ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                                  : 'border-[#d1d5db] bg-white text-[#111827] hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <Upload className="w-3 h-3 shrink-0" />
+                              <span>Upload shot</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const label = selectedNode.title || 'this card';
+                                handleSegmentsChange([
+                                  {
+                                    type: 'text',
+                                    text: `Update visual for ${label} using a real game screenshot, 3D-to-2D render, or clean matching icon.`,
+                                  },
+                                ]);
+                                setVisualPickerOpen(false);
+                              }}
+                              className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                darkMode
+                                  ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                                  : 'border-[#d1d5db] bg-white text-[#111827] hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                              <span>Ask AI</span>
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {LOOP_ICONS.map(({ key, label, Icon, lightCls, darkCls }) => {
+                              const active = selectedNode.iconKey === key;
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  title={label}
+                                  onClick={() => {
+                                    setNodes((prev) =>
+                                      prev.map((n) =>
+                                        n.id === selectedNode.id ? { ...n, iconKey: key } : n
+                                      )
+                                    );
+                                    setVisualPickerOpen(false);
+                                  }}
+                                  className={`flex flex-col items-center gap-0.5 p-1.5 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
+                                    active
+                                      ? 'border-sky-500 ring-1 ring-sky-500/40'
+                                      : darkMode
+                                        ? 'border-slate-700 hover:border-slate-500'
+                                        : 'border-[#e5e7eb] hover:border-[#9ca3af]'
+                                  } ${darkMode ? darkCls : lightCls}`}
+                                >
+                                  <Icon className="w-3.5 h-3.5" />
+                                  <span>{label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {selectedOutgoingEdges.length > 0 && (
+                        <div className="space-y-1">
+                          <span className={`text-[10.5px] font-medium ${mutedCls}`}>
+                            Outgoing arrows
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {selectedOutgoingEdges.map((edge) => {
+                              const tgt = nodes.find((n) => n.id === edge.toId);
+                              return (
+                                <span
+                                  key={edge.id}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] ${
+                                    darkMode
+                                      ? 'border-slate-700 bg-slate-800 text-slate-200'
+                                      : 'border-[#e5e7eb] bg-[#f8f9fb] text-[#374151]'
+                                  }`}
+                                >
+                                  <span className="truncate max-w-[140px]">
+                                    → {tgt?.title || 'Card'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveEdge(edge.id)}
+                                    aria-label={`Remove arrow to ${tgt?.title || 'card'}`}
+                                    className="opacity-65 hover:opacity-100 cursor-pointer"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     selectedRule && (
@@ -2502,9 +3372,11 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                     </span>
                     <InlineMediaPrompt
                       key={
-                        activeView === 'story'
-                          ? selectedNode?.id ?? 'story-none'
-                          : selectedRule?.id ?? 'rule-none'
+                        activeView === 'story' && loopFeedbackOpen && !selectedNode
+                          ? `loop-${activeGame}`
+                          : activeView === 'story'
+                            ? selectedNode?.id ?? 'story-none'
+                            : selectedRule?.id ?? 'rule-none'
                       }
                       segments={activeSegments}
                       onChangeSegments={handleSegmentsChange}
@@ -2515,7 +3387,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                   </div>
 
                   {/* Secondary actions: Mark moment + Jump to moment (\) + Play from here */}
-                  {activeView === 'story' && selectedNode ? (
+                  {activeView === 'story' && loopFeedbackOpen && !selectedNode ? null : activeView === 'story' && selectedNode ? (
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5">
                         <button
@@ -2618,7 +3490,11 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                     ) : (
                       <>
                         <Plus className="w-3.5 h-3.5 shrink-0" />
-                        <span>Add to Review Queue</span>
+                        <span>
+                          {activeView === 'story' && loopFeedbackOpen && !selectedNode
+                            ? 'Add Loop Feedback to Queue'
+                            : 'Add to Review Queue'}
+                        </span>
                       </>
                     )}
                   </button>
@@ -2659,9 +3535,10 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                 </div>
 
                 <ul className="space-y-1.5 text-[11.5px] leading-snug list-disc pl-4">
-                  <li>Drag any story node to rearrange (snaps smoothly to grid)</li>
-                  <li>Hover a node and drag from its ● edge port to connect events</li>
-                  <li>Hit Play from here to walk through choices step-by-step</li>
+                  <li>Drag cards freely — bold arrows stay locked onto them</li>
+                  <li>Use Visual on any card to swap between screenshots and clean icons</li>
+                  <li>Toggle Lines (Clean / Straight / Curved), Arrows (Bold / Huge), or Fit All</li>
+                  <li>Click Loop Feedback to give notes on the entire loop anytime</li>
                 </ul>
               </div>
             )}
