@@ -1069,6 +1069,33 @@ export default function App() {
               setQueueDrawerOpen(false);
               setBibleDrawerOpen((v) => !v);
             }}
+            pendingPinnedMedia={pendingPinnedCanvasMedia}
+            onConsumePinnedMedia={() => setPendingPinnedCanvasMedia(null)}
+            onPromoteToBible={(title, summary, image) => {
+              const nowId = `canvas-${Date.now()}`;
+              handleSyncStoryNodeToBible({
+                nodeId: nowId,
+                title,
+                kind: 'Canvas Pick',
+                summary,
+                details: [],
+                media: image ? [{ id: `${nowId}-img`, name: title, src: image, kind: 'image' }] : undefined,
+                updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              });
+              triggerInfoToast(`Promoted "${title}" to Game Bible`);
+              setQueueDrawerOpen(false);
+              setBibleDrawerOpen(true);
+            }}
+            onSendToStory={(title, image) => {
+              handleAddToReviewQueue({
+                targetName: title,
+                tab: 'systems',
+                note: `Turn canvas concept "${title}" into a Story & Rules step.`,
+                attachments: image ? [{ name: title, previewUrl: image }] : [],
+                action: 'build-step',
+              });
+              setActiveTab('systems');
+            }}
           />
         )}
 
@@ -1086,6 +1113,11 @@ export default function App() {
             onAddToReviewQueue={handleAddToReviewQueue}
             highlightSectionId={highlightId}
             syncedStoryNodes={syncedStoryNodesByGame[activeGame] ?? []}
+            onSyncBibleToStory={handleSyncBibleToStory}
+            onJumpToStoryNode={(nodeId) => {
+              setActiveTab('systems');
+              setHighlightId(nodeId);
+            }}
           />
         )}
 
@@ -1100,6 +1132,7 @@ export default function App() {
             onUpdateAssetDraft={handleUpdateAssetDraft}
             darkMode={darkMode}
             onAddToReviewQueue={handleAddToReviewQueue}
+            onTriggerUndoToast={triggerUndoToast}
             onInspect3DModel={(asset, options) => {
               setInspected3DAssetId(asset.id);
               setInspectStartInMarkup(options?.startInMarkup ?? true);
@@ -1138,6 +1171,7 @@ export default function App() {
 
         {activeTab === 'systems' && (
           <SystemsStoryTab
+            dataset={dataset}
             activeGame={activeGame}
             activeProject={activeProject}
             darkMode={darkMode}
@@ -1149,6 +1183,12 @@ export default function App() {
               setBibleDrawerOpen(true);
             }}
             onSyncNodeToBible={handleSyncStoryNodeToBible}
+            syncedBibleUpdates={syncedBibleUpdatesByGame[activeGame] ?? []}
+            onNavigateToAsset={(assetId) => {
+              setActiveTab('gallery');
+              setHighlightId(assetId);
+            }}
+            onTriggerUndoToast={triggerUndoToast}
           />
         )}
 
@@ -1228,6 +1268,12 @@ export default function App() {
                 onAddToReviewQueue={handleAddToReviewQueue}
                 highlightSectionId={highlightId}
                 syncedStoryNodes={syncedStoryNodesByGame[activeGame] ?? []}
+                onSyncBibleToStory={handleSyncBibleToStory}
+                onJumpToStoryNode={(nodeId) => {
+                  setBibleDrawerOpen(false);
+                  setActiveTab('systems');
+                  setHighlightId(nodeId);
+                }}
               />
             </div>
           </div>
