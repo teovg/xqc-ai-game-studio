@@ -45,28 +45,37 @@ export function useReviewTriage(opts: UseReviewTriageOptions): void {
 
       switch (key) {
         case 'a':
-          e.preventDefault();
-          current.onApprove?.();
+          if (current.onApprove) {
+            e.preventDefault();
+            current.onApprove();
+          }
           return;
         case 'r':
-          e.preventDefault();
-          current.onRequestChange?.();
+          if (current.onRequestChange) {
+            e.preventDefault();
+            current.onRequestChange();
+          }
           return;
         case 'ArrowRight':
-          e.preventDefault();
-          current.onNext?.();
+          if (current.onNext) {
+            e.preventDefault();
+            current.onNext();
+          }
           return;
         case 'ArrowLeft':
-          e.preventDefault();
-          current.onPrev?.();
+          if (current.onPrev) {
+            e.preventDefault();
+            current.onPrev();
+          }
           return;
         case ' ':
         case 'Spacebar':
         case 'Space': {
+          if (!current.onQuickLook) return;
           const ignoreOnButtons = current.ignoreSpaceOnButtons !== false;
           if (ignoreOnButtons && isButtonLikeTarget(e.target)) return;
           e.preventDefault();
-          current.onQuickLook?.();
+          current.onQuickLook();
           return;
         }
         default:
