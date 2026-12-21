@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   Search,
   Check,
@@ -6,6 +6,7 @@ import {
   Layers,
   Loader2,
   RotateCw,
+  RotateCcw,
   X,
   MapPin,
   Sliders,
@@ -18,7 +19,17 @@ import {
   PanelLeftOpen,
   ChevronRight,
   ChevronDown,
+  ChevronLeft,
   Sparkles,
+  Eye,
+  Pin,
+  ArrowUpDown,
+  Ruler,
+  Contrast,
+  LayoutGrid,
+  Grid3X3,
+  Square,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { ResizeHandle } from '../components/ResizeHandle';
 import type {
@@ -26,6 +37,7 @@ import type {
   GameId,
   GameProjectMeta,
   InlinePromptSegment,
+  ReviewQueueAction,
 } from '../types/studio';
 import type { NormalizedStudioDataset } from '../utils/studioAdapters';
 import {
@@ -37,8 +49,28 @@ import { InteractiveGlbStage } from '../components/InteractiveGlbStage';
 import { FloatingPromptBox, type AttachedMedia } from '../components/FloatingPromptBox';
 import { openMediaLightbox } from '../components/MediaLightbox';
 import { getOriginBadgeMeta, resolveAssetOrigin } from '../utils/originBadges';
+import { useReviewTriage } from '../hooks/useReviewTriage';
+import {
+  StudioContextMenu,
+  useContextMenu,
+  type ContextMenuItem,
+} from '../components/StudioContextMenu';
 
 type StatusChipFilter = 'all' | 'needs_review' | 'updating' | 'up_to_date' | 'existing';
+type SortMode = 'default' | 'name_asc' | 'needs_look' | 'newest_version';
+type GridDensity = 'compact' | 'standard' | 'large';
+
+function parseVersionNumber(version: string): number {
+  const match = version.match(/(\d+(?:\.\d+)?)/);
+  return match ? parseFloat(match[1]) : 0;
+}
+
+function isSharedModularAsset(asset: GalleryAssetItem): boolean {
+  const name = asset.name.trim();
+  if (/^sm[._\s-]/i.test(name)) return true;
+  const hay = `${asset.name} ${asset.subcategory || ''} ${asset.category || ''} ${asset.purpose || ''}`.toLowerCase();
+  return hay.includes('sm.') || hay.includes('shared modular') || hay.includes('modular');
+}
 
 interface GalleryTabProps {
   dataset: NormalizedStudioDataset;
@@ -55,9 +87,10 @@ interface GalleryTabProps {
     tab: 'gallery';
     note: string;
     attachments: AttachedMedia[];
-    action: 'note' | 'revert';
+    action: ReviewQueueAction;
   }) => void;
   onInspect3DModel?: (asset: GalleryAssetItem, options?: { startInMarkup?: boolean }) => void;
+  onTriggerUndoToast?: (message: string, undo: () => void) => void;
 }
 
 const GlbCardThumbnail: React.FC<{
@@ -67,11 +100,24 @@ const GlbCardThumbnail: React.FC<{
   hideOrbitBtn?: boolean;
   onPreviewZoom?: (dataUrl: string) => void;
   darkMode?: boolean;
-}> = ({ glbPath, alt, onOpenOrbit, hideOrbitBtn = false, onPreviewZoom, darkMode = false }) => {
+  enableHoverScrub?: boolean;
+  silhouetteFilter?: string;
+}> = ({
+  glbPath,
+  alt,
+  onOpenOrbit,
+  hideOrbitBtn = false,
+  onPreviewZoom,
+  darkMode = false,
+  enableHoverScrub = false,
+  silhouetteFilter,
+}) => {
   const [render, setRender] = useState<GlbRenderResult | undefined>(() =>
     getCachedGlbSnapshot(glbPath)
   );
   const [failed, setFailed] = useState(false);
+  const [scrubPct, setScrubPct] = useState<number | null>(null);
+  const [liveScrub, setLiveScrub] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -92,17 +138,56 @@ const GlbCardThumbnail: React.FC<{
     };
   }, [glbPath]);
 
+  const scrubDeg = scrubPct !== null ? Math.round(scrubPct * 360) : 0;
+  const scrubRotY = scrubPct !== null ? (scrubPct - 0.5) * Math.PI * 2 : 0;
+  const tiltDeg = scrubPct !== null ? (scrubPct - 0.5) * 26 : 0;
+
   return (
     <div
+      onMouseMove={
+        enableHoverScrub
+          ? (e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              setScrubPct(pct);
+            }
+          : undefined
+      }
+      onMouseLeave={
+        enableHoverScrub
+          ? () => {
+              setScrubPct(null);
+              setLiveScrub(false);
+            }
+          : undefined
+      }
       className={`relative w-full h-full studio-3d-backdrop flex items-center justify-center overflow-hidden ${
         darkMode ? 'bg-slate-800/90' : ''
       }`}
     >
-      {render ? (
+      {enableHoverScrub && liveScrub ? (
+        <div className="w-full h-full" style={silhouetteFilter ? { filter: silhouetteFilter } : undefined}>
+          <InteractiveGlbStage
+            glbPath={glbPath}
+            hideHud={true}
+            darkMode={darkMode}
+            cameraPreset="front"
+            rotYOffset={scrubRotY}
+          />
+        </div>
+      ) : render ? (
         <img
           src={render.dataUrl}
           alt={alt}
-          className="w-full h-full object-contain p-1 select-none"
+          style={{
+            transform:
+              enableHoverScrub && scrubPct !== null
+                ? `perspective(680px) rotateY(${tiltDeg.toFixed(1)}deg) scale(1.03)`
+                : undefined,
+            filter: silhouetteFilter,
+          }}
+          className="w-full h-full object-contain p-1 select-none transition-transform duration-75"
         />
       ) : failed ? (
         <div className="text-[11px] text-rose-500 font-medium">3D preview unavailable</div>
@@ -119,6 +204,29 @@ const GlbCardThumbnail: React.FC<{
         </div>
       )}
 
+      {/* Hover-Scrub 360° Indicator & Lightweight Live 3D Toggle */}
+      {enableHoverScrub && scrubPct !== null && (
+        <>
+          <div className="pointer-events-none absolute inset-x-2 top-8 flex items-center justify-center">
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold tabular-nums shadow-xs ${
+                darkMode
+                  ? 'bg-slate-950/85 text-slate-100 border border-slate-700'
+                  : 'bg-[#111827]/80 text-white'
+              }`}
+            >
+              360° · {scrubDeg}°
+            </span>
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/15">
+            <div
+              className="h-full bg-indigo-500 transition-transform duration-75 origin-left"
+              style={{ width: `${Math.max(4, Math.round(scrubPct * 100))}%` }}
+            />
+          </div>
+        </>
+      )}
+
       {/* Subtle Zoom Preview Button */}
       {render && onPreviewZoom && (
         <button
@@ -130,7 +238,7 @@ const GlbCardThumbnail: React.FC<{
           onDoubleClick={(e) => e.stopPropagation()}
           title={`Zoom preview of ${alt}`}
           aria-label={`Zoom preview of ${alt}`}
-          className={`absolute bottom-1.5 left-1.5 p-1 rounded-md border opacity-0 group-hover:opacity-100 focus:opacity-100 shadow-2xs transition-all cursor-pointer ${
+          className={`absolute bottom-1.5 left-1.5 p-1 rounded-md border opacity-0 group-hover:opacity-100 focus:opacity-100 shadow-2xs transition-opacity cursor-pointer ${
             darkMode
               ? 'bg-slate-900/90 border-slate-700 text-slate-200 hover:bg-white hover:text-slate-900'
               : 'bg-white/90 border-[#e5e7eb] text-[#374151] hover:bg-[#111827] hover:text-white'
@@ -140,25 +248,47 @@ const GlbCardThumbnail: React.FC<{
         </button>
       )}
 
-      {/* Subtle 3D Orbit Button */}
+      {/* Lightweight Live 360° Preview Toggle + 3D Orbit Button */}
       {!hideOrbitBtn && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenOrbit();
-          }}
-          onDoubleClick={(e) => e.stopPropagation()}
-          title="Spin & mark up in 3D"
-          className={`absolute bottom-1.5 right-1.5 flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium shadow-2xs transition-all cursor-pointer ${
-            darkMode
-              ? 'bg-slate-900/90 opacity-90 group-hover:opacity-100 hover:bg-white hover:text-slate-900 border-slate-700 text-slate-100'
-              : 'bg-white/90 opacity-85 group-hover:opacity-100 hover:bg-[#111827] hover:text-white border-[#e5e7eb] text-[#111827]'
-          }`}
-        >
-          <RotateCw className="w-2.5 h-2.5" />
-          <span>3D Orbit</span>
-        </button>
+        <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1">
+          {enableHoverScrub && render && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLiveScrub((v) => !v);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              title={liveScrub ? 'Switch back to fast thumbnail' : 'Turn on live 360° hover spin'}
+              className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-semibold shadow-2xs transition-opacity cursor-pointer ${
+                liveScrub
+                  ? 'bg-indigo-600 border-indigo-500 text-white opacity-100'
+                  : darkMode
+                  ? 'opacity-0 group-hover:opacity-100 bg-slate-900/90 border-slate-700 text-slate-200 hover:bg-slate-800'
+                  : 'opacity-0 group-hover:opacity-100 bg-white/90 border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+              }`}
+            >
+              {liveScrub ? 'Live 360°' : '360°'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenOrbit();
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            title="Spin & mark up in 3D"
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium shadow-2xs transition-colors cursor-pointer ${
+              darkMode
+                ? 'bg-slate-900/90 opacity-90 group-hover:opacity-100 hover:bg-white hover:text-slate-900 border-slate-700 text-slate-100'
+                : 'bg-white/90 opacity-85 group-hover:opacity-100 hover:bg-[#111827] hover:text-white border-[#e5e7eb] text-[#111827]'
+            }`}
+          >
+            <RotateCw className="w-2.5 h-2.5" />
+            <span>3D Orbit</span>
+          </button>
+        </div>
       )}
     </div>
   );
@@ -174,6 +304,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   darkMode,
   onAddToReviewQueue,
   onInspect3DModel,
+  onTriggerUndoToast,
 }) => {
   const gameAssets = useMemo(
     () => dataset.galleryAssets.filter((a) => a.gameId === activeGame),
@@ -202,6 +333,10 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [activeSubcategory, setActiveSubcategory] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<StatusChipFilter>('all');
+  const [sharedModularOnly, setSharedModularOnly] = useState<boolean>(false);
+  const [sortMode, setSortMode] = useState<SortMode>('default');
+  const [gridDensity, setGridDensity] = useState<GridDensity>('standard');
+  const [whatsNewExpanded, setWhatsNewExpanded] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(228);
@@ -220,6 +355,11 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
       });
     return initial;
   });
+
+  // Local status overrides (for A approve + undo toast)
+  const [statusOverrides, setStatusOverrides] = useState<
+    Record<string, GalleryAssetItem['status']>
+  >({});
 
   // Universal Multi-Selection + T3 Code-Style Inline Media Segments (persisted in App.tsx)
   const defaultPromptExample = dataset.floatingPromptExample[activeGame];
@@ -241,10 +381,39 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
       : []
   );
   const prevGameRef = useRef<GameId>(activeGame);
+  const directionPanelRef = useRef<HTMLDivElement | null>(null);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+
   const [justQueuedMsg, setJustQueuedMsg] = useState<string | null>(null);
   const [orbitModalAsset, setOrbitModalAsset] = useState<GalleryAssetItem | null>(null);
+  const [quickLookAssetId, setQuickLookAssetId] = useState<string | null>(null);
+  const [quickLookShow2D, setQuickLookShow2D] = useState<boolean>(false);
   const [compareModalOpen, setCompareModalOpen] = useState<boolean>(false);
+  const [compareLive3DSync, setCompareLive3DSync] = useState<boolean>(false);
+  const [compareSyncYawDeg, setCompareSyncYawDeg] = useState<number>(0);
+  const [compareSyncPreset, setCompareSyncPreset] = useState<'game' | 'side' | 'front' | 'orbit'>(
+    'front'
+  );
+  const [compareZoom, setCompareZoom] = useState<number>(1);
+  const [comparePan, setComparePan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [compareShowRuler, setCompareShowRuler] = useState<boolean>(false);
+  const [compareSilhouette, setCompareSilhouette] = useState<boolean>(false);
+  const [compareSilhouetteLightBg, setCompareSilhouetteLightBg] = useState<boolean>(true);
   const [showQuickTips, setShowQuickTips] = useState<boolean>(true);
+
+  // Marquee drag selection state
+  const [marquee, setMarquee] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+    active: boolean;
+  } | null>(null);
+
+  // Context menu for asset cards
+  const { state: ctxMenu, openMenu: openCtxMenu, closeMenu: closeCtxMenu } =
+    useContextMenu<GalleryAssetItem>();
 
   // Redesign Look: compact Pick & Tune Look card (collapsed by default!)
   const [redesignLookOpen, setRedesignLookOpen] = useState<boolean>(false);
@@ -263,8 +432,16 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     setActiveCategory('all');
     setActiveSubcategory('All');
     setStatusFilter('all');
+    setSharedModularOnly(false);
+    setSortMode('default');
     setSearchQuery('');
     setCompareModalOpen(false);
+    setQuickLookAssetId(null);
+    setCompareLive3DSync(false);
+    setCompareShowRuler(false);
+    setCompareSilhouette(false);
+    setCompareZoom(1);
+    setComparePan({ x: 0, y: 0 });
     setRedesignLookOpen(false);
     setLookQueuedFeedback(false);
     const ex = dataset.floatingPromptExample[activeGame];
@@ -290,10 +467,44 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
       setActiveCategory('all');
       setActiveSubcategory('All');
       setStatusFilter('all');
+      setSharedModularOnly(false);
       setSelectedIds([found.id]);
       setNoteText(found.lastPrompt);
     }
   }, [highlightAssetId, gameAssets]);
+
+  const getEffectiveStatus = useCallback(
+    (asset: GalleryAssetItem): GalleryAssetItem['status'] =>
+      statusOverrides[asset.id] ?? asset.status,
+    [statusOverrides]
+  );
+
+  const isAssetApprovedOverride = useCallback(
+    (asset: GalleryAssetItem): boolean => statusOverrides[asset.id] === 'approved',
+    [statusOverrides]
+  );
+
+  const isAssetNeedsReview = useCallback(
+    (asset: GalleryAssetItem): boolean => {
+      if (isAssetApprovedOverride(asset)) return false;
+      return getEffectiveStatus(asset) === 'needs_look' || asset.freshness === 'outdated';
+    },
+    [getEffectiveStatus, isAssetApprovedOverride]
+  );
+
+  const isAssetUpdating = useCallback(
+    (asset: GalleryAssetItem): boolean => {
+      if (isAssetApprovedOverride(asset)) return false;
+      return getEffectiveStatus(asset) === 'iterating' || asset.freshness === 'updating';
+    },
+    [getEffectiveStatus, isAssetApprovedOverride]
+  );
+
+  const isAssetUpToDate = useCallback(
+    (asset: GalleryAssetItem): boolean =>
+      isAssetApprovedOverride(asset) || asset.freshness === 'up_to_date',
+    [isAssetApprovedOverride]
+  );
 
   const buildSegmentsForAsset = (asset: GalleryAssetItem): InlinePromptSegment[] => {
     const mediaUrl =
@@ -320,35 +531,44 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     return gameAssets.filter((a) => a.zoneIds?.includes(currentSceneZone.id)).length;
   }, [gameAssets, currentSceneZone]);
 
-  // Counts for Status Chips (respects active scene, category, and subcategory)
+  // Base scope for status & SM. counts (respects active scene, category, and subcategory)
+  const scopedBaseAssets = useMemo(
+    () =>
+      zoneFilteredAssets.filter((a) => {
+        if (activeCategory !== 'all' && a.category !== activeCategory) return false;
+        if (activeSubcategory !== 'All' && a.subcategory !== activeSubcategory) return false;
+        return true;
+      }),
+    [zoneFilteredAssets, activeCategory, activeSubcategory]
+  );
+
+  const sharedModularCount = useMemo(
+    () => scopedBaseAssets.filter(isSharedModularAsset).length,
+    [scopedBaseAssets]
+  );
+
+  // Counts for Status Chips
   const statusCounts = useMemo(() => {
-    const base = zoneFilteredAssets.filter((a) => {
-      if (activeCategory !== 'all' && a.category !== activeCategory) return false;
-      if (activeSubcategory !== 'All' && a.subcategory !== activeSubcategory) return false;
-      return true;
-    });
+    const base = sharedModularOnly
+      ? scopedBaseAssets.filter(isSharedModularAsset)
+      : scopedBaseAssets;
     return {
       all: base.length,
-      needs_review: base.filter((a) => a.status === 'needs_look' || a.freshness === 'outdated').length,
-      updating: base.filter((a) => a.status === 'iterating' || a.freshness === 'updating').length,
-      up_to_date: base.filter((a) => a.freshness === 'up_to_date').length,
+      needs_review: base.filter(isAssetNeedsReview).length,
+      updating: base.filter(isAssetUpdating).length,
+      up_to_date: base.filter(isAssetUpToDate).length,
       existing: base.filter((a) => a.source === 'existing').length,
     };
-  }, [zoneFilteredAssets, activeCategory, activeSubcategory]);
+  }, [scopedBaseAssets, sharedModularOnly, isAssetNeedsReview, isAssetUpdating, isAssetUpToDate]);
 
-  // Filtered assets
+  // Filtered + Sorted assets
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return zoneFilteredAssets.filter((a) => {
-      if (activeCategory !== 'all' && a.category !== activeCategory) return false;
-      if (activeSubcategory !== 'All' && a.subcategory !== activeSubcategory) return false;
-      if (statusFilter === 'needs_review' && a.status !== 'needs_look' && a.freshness !== 'outdated') {
-        return false;
-      }
-      if (statusFilter === 'updating' && a.status !== 'iterating' && a.freshness !== 'updating') {
-        return false;
-      }
-      if (statusFilter === 'up_to_date' && a.freshness !== 'up_to_date') return false;
+    const list = scopedBaseAssets.filter((a) => {
+      if (sharedModularOnly && !isSharedModularAsset(a)) return false;
+      if (statusFilter === 'needs_review' && !isAssetNeedsReview(a)) return false;
+      if (statusFilter === 'updating' && !isAssetUpdating(a)) return false;
+      if (statusFilter === 'up_to_date' && !isAssetUpToDate(a)) return false;
       if (statusFilter === 'existing' && a.source !== 'existing') return false;
       if (
         q &&
@@ -360,7 +580,48 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
       }
       return true;
     });
-  }, [zoneFilteredAssets, activeCategory, activeSubcategory, statusFilter, searchQuery]);
+
+    if (sortMode === 'name_asc') {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (sortMode === 'needs_look') {
+      const rank = (item: GalleryAssetItem) =>
+        isAssetNeedsReview(item) ? 0 : isAssetUpdating(item) ? 1 : 2;
+      return [...list].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    }
+    if (sortMode === 'newest_version') {
+      return [...list].sort(
+        (a, b) =>
+          parseVersionNumber(b.version) - parseVersionNumber(a.version) ||
+          a.name.localeCompare(b.name)
+      );
+    }
+    return list;
+  }, [
+    scopedBaseAssets,
+    sharedModularOnly,
+    statusFilter,
+    searchQuery,
+    sortMode,
+    isAssetNeedsReview,
+    isAssetUpdating,
+    isAssetUpToDate,
+  ]);
+
+  // Collapsible What's New strip items
+  const whatsNewItems = useMemo(() => {
+    const recent = gameAssets.filter(
+      (a) => parseVersionNumber(a.version) > 1 || isAssetUpdating(a) || isAssetNeedsReview(a)
+    );
+    const pool = recent.length > 0 ? recent : gameAssets;
+    return [...pool]
+      .sort(
+        (a, b) =>
+          parseVersionNumber(b.version) - parseVersionNumber(a.version) ||
+          (isAssetNeedsReview(a) ? -1 : 0) - (isAssetNeedsReview(b) ? -1 : 0)
+      )
+      .slice(0, 6);
+  }, [gameAssets, isAssetUpdating, isAssetNeedsReview]);
 
   const selectedAssets = useMemo(
     () => gameAssets.filter((a) => selectedIds.includes(a.id)),
@@ -380,6 +641,15 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         : null,
     [gameAssets, primaryAssetId, selectedAssets]
   );
+
+  const quickLookAsset = useMemo(
+    () => (quickLookAssetId ? gameAssets.find((a) => a.id === quickLookAssetId) ?? null : null),
+    [quickLookAssetId, gameAssets]
+  );
+
+  useEffect(() => {
+    setQuickLookShow2D(false);
+  }, [quickLookAssetId]);
 
   const inlineSegments = useMemo<InlinePromptSegment[]>(() => {
     if (primaryAssetId && draftsByAssetId[primaryAssetId] !== undefined) {
@@ -413,7 +683,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     }
   };
 
-  const selectSingleAsset = (asset: GalleryAssetItem) => {
+  const selectSingleAsset = useCallback((asset: GalleryAssetItem) => {
     setSelectedIds([asset.id]);
     setNoteText(asset.lastPrompt);
     if (asset.image) {
@@ -426,7 +696,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         },
       ]);
     }
-  };
+  }, []);
 
   const toggleAssetSelection = (asset: GalleryAssetItem) => {
     setSelectedIds((prev) =>
@@ -435,6 +705,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   };
 
   const handleCardClick = (e: React.MouseEvent, asset: GalleryAssetItem) => {
+    if (suppressNextClickRef.current) return;
     if (e.shiftKey) {
       toggleAssetSelection(asset);
     } else {
@@ -442,7 +713,183 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     }
   };
 
-  // Keyboard navigation: ArrowLeft / ArrowRight step through visible cards, Enter opens Inspector, Esc closes Compare modal
+  // Triage actions: Approve (A), Request Change (R), Step Prev/Next (←/→), Pin to Canvas
+  const approveAsset = useCallback(
+    (asset: GalleryAssetItem) => {
+      const prevOverride = statusOverrides[asset.id];
+      setStatusOverrides((curr) => ({ ...curr, [asset.id]: 'approved' }));
+      onTriggerUndoToast?.(`Approved ${asset.name}`, () => {
+        setStatusOverrides((curr) => {
+          const next = { ...curr };
+          if (prevOverride === undefined) {
+            delete next[asset.id];
+          } else {
+            next[asset.id] = prevOverride;
+          }
+          return next;
+        });
+      });
+    },
+    [statusOverrides, onTriggerUndoToast]
+  );
+
+  const approveMultipleAssets = useCallback(
+    (assets: GalleryAssetItem[]) => {
+      if (assets.length === 0) return;
+      const prevSnapshot: Record<string, GalleryAssetItem['status'] | undefined> = {};
+      assets.forEach((a) => {
+        prevSnapshot[a.id] = statusOverrides[a.id];
+      });
+      setStatusOverrides((curr) => {
+        const next = { ...curr };
+        assets.forEach((a) => {
+          next[a.id] = 'approved';
+        });
+        return next;
+      });
+      onTriggerUndoToast?.(`Approved ${assets.length} assets`, () => {
+        setStatusOverrides((curr) => {
+          const next = { ...curr };
+          Object.entries(prevSnapshot).forEach(([id, val]) => {
+            if (val === undefined) delete next[id];
+            else next[id] = val;
+          });
+          return next;
+        });
+      });
+    },
+    [statusOverrides, onTriggerUndoToast]
+  );
+
+  const focusDirectionBox = useCallback(() => {
+    requestAnimationFrame(() => {
+      const container = directionPanelRef.current;
+      if (!container) return;
+      const editable = container.querySelector<HTMLElement>(
+        '[contenteditable="true"], textarea'
+      );
+      if (editable) {
+        editable.focus();
+        editable.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }, []);
+
+  const focusRequestChange = useCallback(
+    (asset: GalleryAssetItem) => {
+      setQuickLookAssetId(null);
+      if (!selectedIds.includes(asset.id)) {
+        selectSingleAsset(asset);
+      }
+      focusDirectionBox();
+    },
+    [selectedIds, selectSingleAsset, focusDirectionBox]
+  );
+
+  const stepSelection = useCallback(
+    (delta: 1 | -1, syncQuickLook = false) => {
+      if (filteredAssets.length === 0) return;
+      const anchorId = syncQuickLook ? quickLookAssetId ?? primaryAssetId : primaryAssetId;
+      const curIdx = anchorId ? filteredAssets.findIndex((a) => a.id === anchorId) : -1;
+      const nextIdx =
+        curIdx < 0
+          ? delta > 0
+            ? 0
+            : filteredAssets.length - 1
+          : (curIdx + delta + filteredAssets.length) % filteredAssets.length;
+      const nextAsset = filteredAssets[nextIdx];
+      if (!nextAsset) return;
+      selectSingleAsset(nextAsset);
+      if (syncQuickLook) {
+        setQuickLookAssetId(nextAsset.id);
+      }
+      requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-asset-card-id="${nextAsset.id}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+      });
+    },
+    [filteredAssets, quickLookAssetId, primaryAssetId, selectSingleAsset]
+  );
+
+  const pinAssetToCanvas = useCallback(
+    (asset: GalleryAssetItem) => {
+      const cachedThumb = asset.glbPath ? getCachedGlbSnapshot(asset.glbPath)?.dataUrl : undefined;
+      window.dispatchEvent(
+        new CustomEvent('studio:pin-to-canvas', {
+          detail: {
+            src: asset.image || cachedThumb || '',
+            title: asset.name,
+            subtitle: asset.purpose,
+          },
+        })
+      );
+      onTriggerUndoToast?.(`Pinned ${asset.name} to Canvas`, () => {});
+    },
+    [onTriggerUndoToast]
+  );
+
+  // Stage 1A Review Triage Shortcuts: A (Approve), R (Request Change), ←/→ (Step), Space (Quick-Look)
+  useReviewTriage({
+    enabled: !compareModalOpen && !orbitModalAsset && !quickLookAsset,
+    onApprove: () => {
+      if (primarySelectedAsset) approveAsset(primarySelectedAsset);
+    },
+    onRequestChange: () => {
+      const target = primarySelectedAsset ?? filteredAssets[0];
+      if (target) focusRequestChange(target);
+    },
+    onNext: () => stepSelection(1),
+    onPrev: () => stepSelection(-1),
+    onQuickLook: () => {
+      const target = primarySelectedAsset ?? filteredAssets[0];
+      if (target) {
+        if (!selectedIds.includes(target.id)) selectSingleAsset(target);
+        setQuickLookAssetId(target.id);
+      }
+    },
+  });
+
+  // Quick-Look Modal Keyboard Listener (useReviewTriage pauses while dialog is open)
+  useEffect(() => {
+    if (!quickLookAsset) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) {
+          return;
+        }
+      }
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === 'Escape' || key === ' ' || key === 'Spacebar') {
+        e.preventDefault();
+        e.stopPropagation();
+        setQuickLookAssetId(null);
+      } else if (key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepSelection(1, true);
+      } else if (key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepSelection(-1, true);
+      } else if (key === 'a') {
+        e.preventDefault();
+        e.stopPropagation();
+        approveAsset(quickLookAsset);
+      } else if (key === 'r') {
+        e.preventDefault();
+        e.stopPropagation();
+        focusRequestChange(quickLookAsset);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [quickLookAsset, stepSelection, approveAsset, focusRequestChange]);
+
+  // Enter opens Inspector; Esc closes Compare or Orbit modal
   useEffect(() => {
     const isEditable = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -464,33 +911,11 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         }
       }
 
-      if (compareModalOpen || orbitModalAsset) return;
+      if (compareModalOpen || orbitModalAsset || quickLookAsset) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditable(e.target)) return;
 
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        if (filteredAssets.length === 0) return;
-        e.preventDefault();
-        const curIdx = primaryAssetId
-          ? filteredAssets.findIndex((a) => a.id === primaryAssetId)
-          : -1;
-        const delta = e.key === 'ArrowRight' ? 1 : -1;
-        const nextIdx =
-          curIdx < 0
-            ? delta > 0
-              ? 0
-              : filteredAssets.length - 1
-            : (curIdx + delta + filteredAssets.length) % filteredAssets.length;
-        const nextAsset = filteredAssets[nextIdx];
-        if (nextAsset) {
-          selectSingleAsset(nextAsset);
-          requestAnimationFrame(() => {
-            document
-              .querySelector(`[data-asset-card-id="${nextAsset.id}"]`)
-              ?.scrollIntoView({ block: 'nearest' });
-          });
-        }
-      } else if (e.key === 'Enter' && primarySelectedAsset) {
+      if (e.key === 'Enter' && primarySelectedAsset) {
         const target = e.target as HTMLElement | null;
         if (target && target.tagName.toLowerCase() === 'button') return;
         e.preventDefault();
@@ -501,7 +926,72 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredAssets, primaryAssetId, primarySelectedAsset, compareModalOpen, orbitModalAsset]);
+  }, [primarySelectedAsset, compareModalOpen, orbitModalAsset, quickLookAsset]);
+
+  // Marquee drag multi-select handler on grid background
+  const handleGridMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('button, input, select, textarea, a, [role="menu"]')) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const additive = e.shiftKey;
+    const initialIds = additive ? [...selectedIds] : [];
+    let didActivate = false;
+
+    const handleMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!didActivate && Math.hypot(dx, dy) < 6) return;
+      didActivate = true;
+      setMarquee({
+        startX,
+        startY,
+        curX: ev.clientX,
+        curY: ev.clientY,
+        active: true,
+      });
+
+      const left = Math.min(startX, ev.clientX);
+      const right = Math.max(startX, ev.clientX);
+      const top = Math.min(startY, ev.clientY);
+      const bottom = Math.max(startY, ev.clientY);
+
+      const container = gridScrollRef.current;
+      if (!container) return;
+      const cards = container.querySelectorAll<HTMLElement>('[data-asset-card-id]');
+      const hitIds: string[] = [];
+      cards.forEach((card) => {
+        const rect = card.getBoundingClientRect();
+        const intersects =
+          rect.right >= left && rect.left <= right && rect.bottom >= top && rect.top <= bottom;
+        if (intersects) {
+          const id = card.getAttribute('data-asset-card-id');
+          if (id) hitIds.push(id);
+        }
+      });
+
+      const merged = additive ? Array.from(new Set([...initialIds, ...hitIds])) : hitIds;
+      setSelectedIds(merged);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+      if (didActivate) {
+        suppressNextClickRef.current = true;
+        requestAnimationFrame(() => {
+          suppressNextClickRef.current = false;
+        });
+      }
+      setMarquee(null);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+  };
 
   const handleAddQueue = () => {
     const serialized = inlineSegments
@@ -527,24 +1017,134 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     setTimeout(() => setJustQueuedMsg(null), 1600);
   };
 
+  const handleRevertAsset = useCallback(
+    (asset: GalleryAssetItem) => {
+      onAddToReviewQueue({
+        targetId: asset.id,
+        targetName: `${asset.name} (Revert ${asset.version} → v1)`,
+        tab: 'gallery',
+        note: `Revert ${asset.name} from ${asset.version} back to v1 cleanly.`,
+        attachments: [],
+        action: 'revert',
+      });
+      setJustQueuedMsg('Queued revert');
+      setTimeout(() => setJustQueuedMsg(null), 1600);
+    },
+    [onAddToReviewQueue]
+  );
+
   const handleRevert = () => {
     if (selectedAssets.length === 0) return;
-    const primary = selectedAssets[0];
-    onAddToReviewQueue({
-      targetId: primary.id,
-      targetName: `${primary.name} (Revert ${primary.version} → v1)`,
-      tab: 'gallery',
-      note: `Revert ${primary.name} from ${primary.version} back to v1 cleanly.`,
-      attachments: [],
-      action: 'revert',
-    });
-    setJustQueuedMsg('Queued revert');
-    setTimeout(() => setJustQueuedMsg(null), 1600);
+    handleRevertAsset(selectedAssets[0]);
   };
+
+  // Context menu items for right-clicked asset card
+  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
+    const target = ctxMenu.target;
+    if (!target) return [];
+    const canCompare = gameAssets.length >= 2;
+    const canRevertTarget = target.version !== 'v1' || Boolean(target.rawGlbPath);
+
+    const items: ContextMenuItem[] = [
+      {
+        id: 'quick-look',
+        label: 'Quick-Look',
+        shortcut: 'Space',
+        icon: <Eye className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          if (!selectedIds.includes(target.id)) selectSingleAsset(target);
+          setQuickLookAssetId(target.id);
+        },
+      },
+      {
+        id: 'approve',
+        label: 'Approve',
+        shortcut: 'A',
+        icon: <Check className="w-3.5 h-3.5" />,
+        onSelect: () => approveAsset(target),
+      },
+      {
+        id: 'request-change',
+        label: 'Request Change',
+        shortcut: 'R',
+        icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+        onSelect: () => focusRequestChange(target),
+      },
+    ];
+
+    if (target.glbPath) {
+      items.push({
+        id: 'inspect-3d',
+        label: 'Inspect in 3D',
+        icon: <Box className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        onSelect: () => handleInspectAsset(target, false),
+      });
+    }
+
+    items.push(
+      {
+        id: 'compare-with',
+        label: 'Compare with...',
+        icon: <Columns2 className="w-3.5 h-3.5" />,
+        dividerBefore: !target.glbPath,
+        disabled: !canCompare,
+        onSelect: () => {
+          const otherSelected = selectedIds.find((id) => id !== target.id);
+          const fallbackOther =
+            filteredAssets.find((a) => a.id !== target.id)?.id ??
+            gameAssets.find((a) => a.id !== target.id)?.id;
+          const partnerId = otherSelected ?? fallbackOther;
+          if (partnerId) {
+            setSelectedIds([partnerId, target.id]);
+            setCompareModalOpen(true);
+          }
+        },
+      },
+      {
+        id: 'pin-to-canvas',
+        label: 'Pin to Canvas',
+        icon: <Pin className="w-3.5 h-3.5" />,
+        onSelect: () => pinAssetToCanvas(target),
+      },
+      {
+        id: 'queue-revert',
+        label: 'Queue Revert',
+        icon: <RotateCcw className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        danger: true,
+        disabled: !canRevertTarget,
+        onSelect: () => handleRevertAsset(target),
+      }
+    );
+
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    ctxMenu.target,
+    gameAssets,
+    filteredAssets,
+    selectedIds,
+    selectSingleAsset,
+    approveAsset,
+    focusRequestChange,
+    pinAssetToCanvas,
+    handleRevertAsset,
+  ]);
 
   const renderCardDot = (asset: GalleryAssetItem) => {
     const dotTextCls = darkMode ? 'text-slate-300' : 'text-[#4b5563]';
-    if (asset.status === 'needs_look' || asset.freshness === 'outdated') {
+    if (isAssetApprovedOverride(asset)) {
+      return (
+        <span
+          className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${dotTextCls}`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+          <span>Approved</span>
+        </span>
+      );
+    }
+    if (isAssetNeedsReview(asset)) {
       return (
         <span
           className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${dotTextCls}`}
@@ -554,7 +1154,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         </span>
       );
     }
-    if (asset.freshness === 'updating' || asset.status === 'iterating') {
+    if (isAssetUpdating(asset)) {
       return (
         <span
           className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${dotTextCls}`}
@@ -1010,7 +1610,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-[#e5e7eb]'
           }`}
         >
-          {/* Left: Compact Expand Pill (when collapsed) + Status Pills */}
+          {/* Left: Compact Expand Pill (when collapsed) + Status Pills + Shared Modular (SM.) Chip */}
           <div className="flex items-center gap-1.5 flex-wrap min-w-0">
             {sidebarCollapsed && (
               <button
@@ -1062,10 +1662,118 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                 </button>
               );
             })}
+
+            {/* Shared Modular (SM.) filter chip */}
+            <button
+              type="button"
+              onClick={() => setSharedModularOnly((v) => !v)}
+              aria-pressed={sharedModularOnly}
+              title="Show only Shared Modular (SM.) reusable pieces"
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                sharedModularOnly
+                  ? darkMode
+                    ? 'bg-indigo-950/80 border-indigo-400 text-indigo-200'
+                    : 'bg-indigo-50 border-indigo-600 text-indigo-800'
+                  : darkMode
+                  ? 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                  : 'bg-white border-[#e5e7eb] text-[#4b5563] hover:bg-[#f8f9fb] hover:text-[#111827]'
+              }`}
+            >
+              <span
+                className={`px-1 py-0.2 rounded text-[9.5px] font-bold tracking-tight ${
+                  sharedModularOnly
+                    ? darkMode
+                      ? 'bg-indigo-500/30 text-indigo-200'
+                      : 'bg-indigo-600 text-white'
+                    : darkMode
+                    ? 'bg-slate-800 text-slate-300'
+                    : 'bg-[#f3f4f6] text-[#374151]'
+                }`}
+              >
+                SM.
+              </span>
+              <span>Shared Modular</span>
+              <span className="text-[11px] tabular-nums opacity-75">{sharedModularCount}</span>
+            </button>
           </div>
 
-          {/* Right: Adjust Look + Compare (N) */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right: Sort Dropdown + Grid Density + Adjust Look + Compare (N) */}
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            {/* Sort dropdown */}
+            <label
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11.5px] font-medium transition-colors ${
+                darkMode
+                  ? 'bg-slate-800 border-slate-700 text-slate-200'
+                  : 'bg-white border-[#e5e7eb] text-[#374151]'
+              }`}
+            >
+              <ArrowUpDown className="w-3 h-3 shrink-0 opacity-75" />
+              <select
+                aria-label="Sort assets"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className={`bg-transparent outline-none cursor-pointer text-[11.5px] font-medium ${
+                  darkMode ? 'text-slate-100' : 'text-[#111827]'
+                }`}
+              >
+                <option value="default" className={darkMode ? 'bg-slate-900' : 'bg-white'}>
+                  Default
+                </option>
+                <option value="name_asc" className={darkMode ? 'bg-slate-900' : 'bg-white'}>
+                  Name A–Z
+                </option>
+                <option value="needs_look" className={darkMode ? 'bg-slate-900' : 'bg-white'}>
+                  Needs Look First
+                </option>
+                <option value="newest_version" className={darkMode ? 'bg-slate-900' : 'bg-white'}>
+                  Newest Version
+                </option>
+              </select>
+            </label>
+
+            {/* Grid Density Toggle */}
+            <div
+              role="group"
+              aria-label="Grid density"
+              className={`inline-flex items-center rounded-lg border p-0.5 ${
+                darkMode
+                  ? 'bg-slate-900 border-slate-700'
+                  : 'bg-[#f8f9fb] border-[#e5e7eb]'
+              }`}
+            >
+              {(
+                [
+                  { id: 'compact', label: 'Compact', icon: <Grid3X3 className="w-3 h-3" /> },
+                  { id: 'standard', label: 'Standard', icon: <LayoutGrid className="w-3 h-3" /> },
+                  { id: 'large', label: 'Large', icon: <Square className="w-3 h-3" /> },
+                ] as { id: GridDensity; label: string; icon: React.ReactNode }[]
+              ).map((d) => {
+                const active = gridDensity === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setGridDensity(d.id)}
+                    title={`${d.label} grid`}
+                    aria-label={`${d.label} grid`}
+                    aria-pressed={active}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                      active
+                        ? darkMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-white text-[#111827] shadow-2xs'
+                        : darkMode
+                        ? 'text-slate-400 hover:text-slate-200'
+                        : 'text-[#6b7280] hover:text-[#111827]'
+                    }`}
+                  >
+                    {d.icon}
+                    <span className="hidden xl:inline">{d.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
               onClick={() => setRedesignLookOpen((v) => !v)}
@@ -1094,7 +1802,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               }}
               title={
                 selectedAssets.length < 2
-                  ? 'Select 2–4 items (checkbox or Shift+Click) to compare side by side'
+                  ? 'Select 2–4 items (checkbox, drag box, or Shift+Click) to compare side by side'
                   : selectedAssets.length > 4
                   ? 'Select 2–4 items to compare'
                   : 'Compare selected items side by side at real scale'
@@ -1121,8 +1829,119 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             darkMode ? 'bg-slate-950' : 'bg-[#f8f9fb]'
           }`}
         >
-          {/* 3-Column Scannable Thumbnail Grid (+ Collapsible Pick & Tune Look-Dev Card) */}
-          <div className="flex-1 overflow-y-auto p-4 pr-3 space-y-3">
+          {/* Scannable Thumbnail Grid (+ Collapsible What's New Strip + Pick & Tune Look Card + Marquee Drag) */}
+          <div
+            ref={gridScrollRef}
+            onMouseDown={handleGridMouseDown}
+            className="relative flex-1 overflow-y-auto p-4 pr-3 space-y-3 select-none"
+          >
+            {/* Collapsible What's New Strip */}
+            {whatsNewItems.length > 0 && (
+              <section
+                aria-label="What's new in gallery"
+                className={`rounded-xl border overflow-hidden transition-colors ${
+                  darkMode
+                    ? 'bg-slate-900/90 border-slate-800 text-slate-100'
+                    : 'bg-white border-[#e5e7eb] text-[#111827] shadow-2xs'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setWhatsNewExpanded((v) => !v)}
+                  aria-expanded={whatsNewExpanded}
+                  className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                    darkMode ? 'hover:bg-slate-800/60' : 'hover:bg-[#f8f9fb]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span className="text-[12px] font-semibold">What&apos;s New</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums ${
+                        darkMode
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {whatsNewItems.length}
+                    </span>
+                    {!whatsNewExpanded && whatsNewItems[0] && (
+                      <span
+                        className={`text-[11.5px] truncate ${
+                          darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                        }`}
+                      >
+                        Latest: {whatsNewItems[0].name} ({whatsNewItems[0].version})
+                        {whatsNewItems[0].codexNote ? ` — ${whatsNewItems[0].codexNote}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium shrink-0 ${
+                      darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                    }`}
+                  >
+                    <span>{whatsNewExpanded ? 'Hide' : 'Show'}</span>
+                    {whatsNewExpanded ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </span>
+                </button>
+
+                {whatsNewExpanded && (
+                  <div
+                    className={`px-3 pb-3 pt-2 border-t grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 ${
+                      darkMode ? 'border-slate-800' : 'border-[#f3f4f6]'
+                    }`}
+                  >
+                    {whatsNewItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveZoneId('all');
+                          setActiveCategory('all');
+                          setActiveSubcategory('All');
+                          setStatusFilter('all');
+                          setSharedModularOnly(false);
+                          selectSingleAsset(item);
+                          requestAnimationFrame(() => {
+                            document
+                              .querySelector(`[data-asset-card-id="${item.id}"]`)
+                              ?.scrollIntoView({ block: 'nearest' });
+                          });
+                        }}
+                        className={`text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                          selectedIds.includes(item.id)
+                            ? darkMode
+                              ? 'bg-slate-800 border-slate-500'
+                              : 'bg-[#f3f4f6] border-[#111827]'
+                            : darkMode
+                            ? 'bg-slate-950/60 border-slate-800 hover:border-slate-600'
+                            : 'bg-[#f8f9fb] border-[#e5e7eb] hover:border-[#cbd5e1]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-semibold truncate">{item.name}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#111827]/80 text-white text-[9.5px] font-medium tabular-nums shrink-0">
+                            {item.version}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-[10.5px] mt-0.5 line-clamp-1 ${
+                            darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                          }`}
+                        >
+                          {item.codexNote || item.purpose}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
             {redesignLookOpen && (
               <section
                 className={`rounded-xl border p-3 ${
@@ -1183,7 +2002,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                             0.88 + lookContrast * 0.0035
                           })`,
                         }}
-                        className="w-full h-full object-cover transition-all"
+                        className="w-full h-full object-cover transition-opacity"
                       />
                       <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#111827]/80 text-white text-[10px] font-medium">
                         {activeLookPreview.stackLabel}
@@ -1408,6 +2227,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     setActiveCategory('all');
                     setActiveSubcategory('All');
                     setStatusFilter('all');
+                    setSharedModularOnly(false);
                     setSearchQuery('');
                   }}
                   className={`font-medium text-[12px] underline cursor-pointer ${
@@ -1418,15 +2238,31 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(185px,1fr))] gap-3 pb-2">
+              <div
+                className={`grid pb-14 ${
+                  gridDensity === 'compact'
+                    ? 'grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2'
+                    : gridDensity === 'large'
+                    ? 'grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4'
+                    : 'grid-cols-[repeat(auto-fill,minmax(185px,1fr))] gap-3'
+                }`}
+              >
                 {filteredAssets.map((asset) => {
                   const isSelected = selectedIds.includes(asset.id);
+                  const isModular = isSharedModularAsset(asset);
+                  const thumbHeightCls =
+                    gridDensity === 'compact'
+                      ? 'h-[96px]'
+                      : gridDensity === 'large'
+                      ? 'h-[168px]'
+                      : 'h-[120px]';
                   return (
                     <div
                       key={asset.id}
                       data-asset-card-id={asset.id}
                       onClick={(e) => handleCardClick(e, asset)}
                       onDoubleClick={() => handleInspectAsset(asset, !asset.glbPath)}
+                      onContextMenu={(e) => openCtxMenu(e, asset)}
                       className={`group rounded-xl border overflow-hidden transition-colors cursor-pointer flex flex-col ${
                         isSelected
                           ? darkMode
@@ -1439,7 +2275,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     >
                       {/* Thumbnail Stage */}
                       <div
-                        className={`relative h-[120px] w-full border-b overflow-hidden shrink-0 ${
+                        className={`relative ${thumbHeightCls} w-full border-b overflow-hidden shrink-0 ${
                           darkMode
                             ? 'bg-slate-800 border-slate-800'
                             : 'bg-[#f8f9fb] border-[#e5e7eb]'
@@ -1450,6 +2286,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                             glbPath={asset.glbPath}
                             alt={asset.name}
                             darkMode={darkMode}
+                            enableHoverScrub={true}
                             onOpenOrbit={() => handleInspectAsset(asset)}
                             onPreviewZoom={(url) =>
                               openMediaLightbox({
@@ -1485,7 +2322,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                               onDoubleClick={(e) => e.stopPropagation()}
                               title={`Zoom preview of ${asset.name}`}
                               aria-label={`Zoom preview of ${asset.name}`}
-                              className={`absolute bottom-1.5 left-1.5 p-1 rounded-md border opacity-0 group-hover:opacity-100 focus:opacity-100 shadow-2xs transition-all cursor-pointer ${
+                              className={`absolute bottom-1.5 left-1.5 p-1 rounded-md border opacity-0 group-hover:opacity-100 focus:opacity-100 shadow-2xs transition-opacity cursor-pointer ${
                                 darkMode
                                   ? 'bg-slate-900/90 border-slate-700 text-slate-200 hover:bg-white hover:text-slate-900'
                                   : 'bg-white/90 border-[#e5e7eb] text-[#374151] hover:bg-[#111827] hover:text-white'
@@ -1502,7 +2339,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                                 }}
                                 onDoubleClick={(e) => e.stopPropagation()}
                                 title="Spin & mark up in 3D"
-                                className={`absolute bottom-1.5 right-1.5 flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium shadow-2xs transition-all cursor-pointer ${
+                                className={`absolute bottom-1.5 right-1.5 flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium shadow-2xs transition-colors cursor-pointer ${
                                   darkMode
                                     ? 'bg-slate-900/90 opacity-90 group-hover:opacity-100 hover:bg-white hover:text-slate-900 border-slate-700 text-slate-100'
                                     : 'bg-white/90 opacity-85 group-hover:opacity-100 hover:bg-[#111827] hover:text-white border-[#e5e7eb] text-[#111827]'
@@ -1545,10 +2382,20 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                           <Check className="w-3 h-3 stroke-[2.5]" />
                         </button>
 
-                        {/* Top-Right Version Tag */}
-                        <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#111827]/80 text-white text-[10px] font-medium tabular-nums">
-                          {asset.version}
-                        </span>
+                        {/* Top-Right Badges: Shared Modular (SM.) + Version Tag */}
+                        <div className="absolute top-2 right-2 flex items-center gap-1">
+                          {isModular && (
+                            <span
+                              title="Shared Modular reusable asset"
+                              className="px-1.5 py-0.5 rounded bg-indigo-600/90 text-white text-[9.5px] font-bold tracking-tight"
+                            >
+                              SM.
+                            </span>
+                          )}
+                          <span className="px-1.5 py-0.5 rounded bg-[#111827]/80 text-white text-[10px] font-medium tabular-nums">
+                            {asset.version}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Card Body: Clean Name, 1-line Purpose, Entity Dossier Signifier + Single Status Pill */}
@@ -1603,6 +2450,62 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                 })}
               </div>
             )}
+
+            {/* Floating Bulk Actions Bar when >= 2 assets selected */}
+            {selectedAssets.length >= 2 && (
+              <div className="sticky bottom-2 z-30 flex justify-center pointer-events-none">
+                <div
+                  role="toolbar"
+                  aria-label="Bulk asset actions"
+                  className={`pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border shadow-xl ${
+                    darkMode
+                      ? 'bg-slate-900/95 border-slate-700 text-slate-100'
+                      : 'bg-[#111827] border-[#1f2937] text-white'
+                  }`}
+                >
+                  <span className="px-2 py-0.5 rounded-md bg-white/15 text-[11.5px] font-semibold tabular-nums">
+                    {selectedAssets.length} selected
+                  </span>
+                  <div className="w-px h-4 bg-white/15 mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={() => approveMultipleAssets(selectedAssets)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Approve All</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={focusDirectionBox}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/20 text-white text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    <span>Queue Note for All</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/20 text-white text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedAssets.length > 4 ? 'Compare First 4' : 'Compare Selected'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    aria-label="Clear selection"
+                    title="Clear selection"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Right Column: Resizable Docked Direction Box + Calm Dismissible Quick Tips */}
@@ -1618,6 +2521,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                 ariaLabel="Resize direction panel"
               />
               <div
+                ref={directionPanelRef}
                 style={{ width: directionWidth }}
                 className="shrink-0 flex flex-col gap-3 min-h-0 overflow-y-auto p-4 pl-2.5"
               >
@@ -1642,6 +2546,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                       : 'Open Dossier & Draw / Circle'
                   }
                   onAddToQueue={handleAddQueue}
+                  onSubmit={handleAddQueue}
                   canRevert={selectedAssets.some((a) => a.version !== 'v1' || Boolean(a.rawGlbPath))}
                   revertLabel="Revert to v1"
                   onRevert={handleRevert}
@@ -1683,8 +2588,8 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     </div>
                     <p className="text-[11.5px] leading-[1.55]">
                       {activeGame === 'space-hoops'
-                        ? 'Click Model · Anim · Audio or double-click any card to open its all-in-one Dossier · Shift+Click to multi-select'
-                        : 'Click Model · Anim · Audio or Open Dossier & Draw / Circle to inspect animations, sounds & markup · Shift+Click to multi-select'}
+                        ? 'Press Space for Quick-Look, A to Approve, R to Request Change, ←/→ to step · Drag across the grid or Shift+Click to multi-select · Right-click any card for actions'
+                        : 'Press Space for Quick-Look, A to Approve, R to Request Change, ←/→ to step · Drag across the grid or Shift+Click to multi-select · Right-click any card for actions'}
                     </p>
                   </div>
                 )}
@@ -1694,181 +2599,667 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         </div>
       </div>
 
-      {/* Real-Scale Multi-Asset Compare Modal (2–4 selected items) */}
-      {compareModalOpen && selectedAssets.length >= 2 && (
+      {/* Marquee Selection Overlay */}
+      {marquee?.active && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-6"
-          onClick={() => setCompareModalOpen(false)}
+          className={`fixed pointer-events-none z-40 rounded-sm border ${
+            darkMode
+              ? 'border-indigo-400 bg-indigo-500/20'
+              : 'border-indigo-600 bg-indigo-500/15'
+          }`}
+          style={{
+            left: Math.min(marquee.startX, marquee.curX),
+            top: Math.min(marquee.startY, marquee.curY),
+            width: Math.abs(marquee.curX - marquee.startX),
+            height: Math.abs(marquee.curY - marquee.startY),
+          }}
+        />
+      )}
+
+      {/* Quick-Look Modal (Space): HD image or Live InteractiveGlbStage with ←/→/A/R/Esc */}
+      {quickLookAsset && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Quick-Look ${quickLookAsset.name}`}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-6"
+          onClick={() => setQuickLookAssetId(null)}
         >
           <div
-            className={`w-full max-w-4xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col ${
+            className={`w-full max-w-4xl h-[78vh] max-h-[680px] rounded-2xl border shadow-2xl overflow-hidden flex flex-col ${
               darkMode
                 ? 'bg-slate-900 border-slate-700 text-slate-100'
                 : 'bg-white border-[#e5e7eb] text-[#111827]'
             }`}
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Header */}
             <div
               className={`px-4 py-3 border-b flex items-center justify-between gap-3 ${
                 darkMode ? 'border-slate-800' : 'border-[#e5e7eb]'
               }`}
             >
-              <div>
-                <h3 className="text-[14px] font-semibold">
-                  Side-by-side scale compare ({selectedAssets.slice(0, 4).length})
-                </h3>
-                <p className="text-[11.5px] text-[#6b7280]">
-                  Check proportions, silhouette readability, and style consistency on one baseline.
-                </p>
+              <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
+                <h3 className="text-[14px] font-semibold truncate">{quickLookAsset.name}</h3>
+                <span className="px-1.5 py-0.5 rounded bg-[#111827]/85 text-white text-[10.5px] font-medium tabular-nums">
+                  {quickLookAsset.version}
+                </span>
+                {isSharedModularAsset(quickLookAsset) && (
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                    SM.
+                  </span>
+                )}
+                {renderOriginBadge(quickLookAsset)}
+                {renderCardDot(quickLookAsset)}
               </div>
-              <button
-                type="button"
-                onClick={() => setCompareModalOpen(false)}
-                aria-label="Close scale comparison"
-                className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
-                  darkMode
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                    : 'text-[#6b7280] hover:text-[#111827] hover:bg-[#f3f4f6]'
-                }`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="p-4">
-              <div
-                className={`grid gap-3 ${
-                  selectedAssets.slice(0, 4).length === 2
-                    ? 'grid-cols-2'
-                    : selectedAssets.slice(0, 4).length === 3
-                    ? 'grid-cols-3'
-                    : 'grid-cols-4'
-                }`}
-              >
-                {selectedAssets.slice(0, 4).map((asset) => (
-                  <div
-                    key={asset.id}
-                    className={`group rounded-xl border overflow-hidden flex flex-col ${
+              <div className="flex items-center gap-1.5 shrink-0">
+                {quickLookAsset.glbPath && quickLookAsset.image && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickLookShow2D((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer ${
                       darkMode
-                        ? 'bg-slate-950 border-slate-800'
-                        : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
                     }`}
                   >
-                    <div
-                      className={`relative h-[220px] flex items-end justify-center p-3 border-b border-dashed ${
-                        darkMode ? 'border-slate-700' : 'border-[#cbd5e1]'
-                      }`}
-                    >
-                      {asset.glbPath && asset.id !== 'sh-court' ? (
-                        <GlbCardThumbnail
-                          glbPath={asset.glbPath}
-                          alt={asset.name}
-                          hideOrbitBtn={true}
-                          darkMode={darkMode}
-                          onOpenOrbit={() => {
-                            setCompareModalOpen(false);
-                            handleInspectAsset(asset);
-                          }}
-                          onPreviewZoom={(url) =>
-                            openMediaLightbox({
-                              src: url,
-                              title: asset.name,
-                              subtitle: `${asset.version} · ${asset.scaleNote || asset.purpose || ''}`,
-                            })
-                          }
-                        />
-                      ) : asset.image ? (
-                        <>
-                          <img
-                            src={asset.image}
-                            alt={asset.name}
-                            onClick={() =>
-                              openMediaLightbox({
-                                src: asset.image,
-                                title: asset.name,
-                                subtitle: `${asset.version} · ${asset.scaleNote || asset.purpose || ''}`,
-                              })
-                            }
-                            className="max-h-full max-w-full object-contain select-none cursor-zoom-in"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openMediaLightbox({
-                                src: asset.image,
-                                title: asset.name,
-                                subtitle: `${asset.version} · ${asset.scaleNote || asset.purpose || ''}`,
-                              })
-                            }
-                            title={`Zoom preview of ${asset.name}`}
-                            aria-label={`Zoom preview of ${asset.name}`}
-                            className={`absolute bottom-2 left-2 p-1 rounded-md border opacity-0 group-hover:opacity-100 focus:opacity-100 shadow-2xs transition-all cursor-pointer ${
-                              darkMode
-                                ? 'bg-slate-900/90 border-slate-700 text-slate-200 hover:bg-white hover:text-slate-900'
-                                : 'bg-white/90 border-[#e5e7eb] text-[#374151] hover:bg-[#111827] hover:text-white'
-                            }`}
-                          >
-                            <ZoomIn className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      ) : null}
-                      <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#111827]/80 text-white text-[10px] font-medium tabular-nums">
-                        {asset.version}
-                      </span>
-                    </div>
-                    <div
-                      className={`p-3 space-y-1.5 ${
-                        darkMode ? 'bg-slate-900 text-slate-100' : 'bg-white text-[#111827]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-semibold truncate">{asset.name}</span>
-                        {renderCardDot(asset)}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {renderOriginBadge(asset)}
-                      </div>
-                      <p
-                        className={`text-[11px] line-clamp-1 ${
-                          darkMode ? 'text-slate-400' : 'text-[#6b7280]'
-                        }`}
-                      >
-                        {asset.scaleNote || asset.purpose}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCompareModalOpen(false);
-                          handleInspectAsset(asset, !asset.glbPath);
-                        }}
-                        className={`inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer pt-0.5 ${
-                          darkMode ? 'text-slate-200' : 'text-[#111827]'
-                        }`}
-                      >
-                        {asset.glbPath ? (
-                          <>
-                            <RotateCw className="w-3 h-3" />
-                            <span>Open 3D view</span>
-                          </>
-                        ) : (
-                          <>
-                            <Pencil className="w-3 h-3" />
-                            <span>Open Markup</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                    {quickLookShow2D ? 'Switch to Live 3D' : 'Show 2D Shot'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setQuickLookAssetId(null)}
+                  aria-label="Close Quick-Look"
+                  className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    darkMode
+                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      : 'text-[#6b7280] hover:text-[#111827] hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Stage */}
+            <div
+              className={`relative flex-1 min-h-0 p-4 flex items-center justify-center overflow-hidden ${
+                darkMode ? 'bg-slate-950' : 'bg-[#f8f9fb]'
+              }`}
+            >
+              {quickLookAsset.glbPath && !quickLookShow2D ? (
+                <InteractiveGlbStage
+                  glbPath={quickLookAsset.glbPath}
+                  label={quickLookAsset.purpose || quickLookAsset.name}
+                  darkMode={darkMode}
+                />
+              ) : quickLookAsset.image ? (
+                <img
+                  src={quickLookAsset.image}
+                  alt={quickLookAsset.name}
+                  className="max-h-full max-w-full object-contain rounded-lg select-none"
+                />
+              ) : (
+                <div className="text-[12.5px] text-slate-400">No preview available</div>
+              )}
+            </div>
+
+            {/* Footer Info + Triage Controls */}
+            <div
+              className={`px-4 py-3 border-t flex items-center justify-between gap-3 flex-wrap ${
+                darkMode ? 'border-slate-800 bg-slate-900' : 'border-[#e5e7eb] bg-white'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <p
+                  className={`text-[12px] truncate ${
+                    darkMode ? 'text-slate-200' : 'text-[#111827]'
+                  }`}
+                >
+                  {quickLookAsset.purpose || quickLookAsset.codexNote}
+                </p>
+                <p
+                  className={`text-[11px] truncate ${
+                    darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                  }`}
+                >
+                  {quickLookAsset.scaleNote || quickLookAsset.qaBadge} · Keys: ←/→ step · A approve · R request change · Esc close
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => stepSelection(-1, true)}
+                  title="Previous asset (←)"
+                  aria-label="Previous asset"
+                  className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[11.5px] font-medium tabular-nums px-1 text-[#6b7280]">
+                  {Math.max(1, filteredAssets.findIndex((a) => a.id === quickLookAsset.id) + 1)} /{' '}
+                  {Math.max(1, filteredAssets.length)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepSelection(1, true)}
+                  title="Next asset (→)"
+                  aria-label="Next asset"
+                  className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => approveAsset(quickLookAsset)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[12px] font-medium transition-colors cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Approve (A)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => focusRequestChange(quickLookAsset)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                      : 'bg-white border-[#e5e7eb] text-[#111827] hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                  <span>Request Change (R)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = quickLookAsset;
+                    setQuickLookAssetId(null);
+                    handleInspectAsset(target, !target.glbPath);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'bg-white text-slate-900 hover:bg-slate-200'
+                      : 'bg-[#111827] text-white hover:bg-[#1f2937]'
+                  }`}
+                >
+                  {quickLookAsset.glbPath ? (
+                    <>
+                      <Box className="w-3.5 h-3.5" />
+                      <span>Open 3D Dossier</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Open Markup</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </div>
         </div>
       )}
 
+      {/* Upgraded Real-Scale Multi-Asset Compare Modal (2–4 selected items) */}
+      {compareModalOpen && selectedAssets.length >= 2 && (() => {
+        const compareList = selectedAssets.slice(0, 4);
+        const hasAnyGlb = compareList.some((a) => Boolean(a.glbPath) && a.id !== 'sh-court');
+        const hasAny2D = compareList.some((a) => !a.glbPath || a.id === 'sh-court');
+        const silhouetteFilter = compareSilhouette
+          ? compareSilhouetteLightBg
+            ? 'brightness(0)'
+            : 'brightness(0) invert(1)'
+          : undefined;
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Side-by-side scale compare"
+            className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-6"
+            onClick={() => setCompareModalOpen(false)}
+          >
+            <div
+              className={`w-full max-w-5xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col ${
+                darkMode
+                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                  : 'bg-white border-[#e5e7eb] text-[#111827]'
+              }`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div
+                className={`px-4 py-3 border-b flex items-center justify-between gap-3 flex-wrap ${
+                  darkMode ? 'border-slate-800' : 'border-[#e5e7eb]'
+                }`}
+              >
+                <div>
+                  <h3 className="text-[14px] font-semibold">
+                    Side-by-side scale compare ({compareList.length})
+                  </h3>
+                  <p className="text-[11.5px] text-[#6b7280]">
+                    Check proportions, silhouette readability, and style consistency on one baseline.
+                  </p>
+                </div>
+
+                {/* Compare Mode Toggles: Live 3D Sync, 1.7m Human Ruler, Silhouette Check */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setCompareLive3DSync((v) => !v)}
+                    aria-pressed={compareLive3DSync}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      compareLive3DSync
+                        ? darkMode
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-[#111827] border-[#111827] text-white'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                    }`}
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span>{hasAnyGlb ? 'Live 3D Sync' : 'Synced Zoom & Pan'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCompareShowRuler((v) => !v)}
+                    aria-pressed={compareShowRuler}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      compareShowRuler
+                        ? darkMode
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-[#111827] border-[#111827] text-white'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                    }`}
+                  >
+                    <Ruler className="w-3.5 h-3.5" />
+                    <span>1.7m Human Ruler</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCompareSilhouette((v) => !v)}
+                    aria-pressed={compareSilhouette}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      compareSilhouette
+                        ? darkMode
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-[#111827] border-[#111827] text-white'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                    }`}
+                  >
+                    <Contrast className="w-3.5 h-3.5" />
+                    <span>Silhouette Check</span>
+                  </button>
+
+                  {compareSilhouette && (
+                    <button
+                      type="button"
+                      onClick={() => setCompareSilhouetteLightBg((v) => !v)}
+                      className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                        darkMode
+                          ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                          : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
+                      }`}
+                    >
+                      {compareSilhouetteLightBg ? 'Light Bg' : 'Dark Bg'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setCompareModalOpen(false)}
+                    aria-label="Close scale comparison"
+                    className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                      darkMode
+                        ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                        : 'text-[#6b7280] hover:text-[#111827] hover:bg-[#f3f4f6]'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Synced Controls Sub-bar (when Live 3D Sync / Synced Zoom & Pan is enabled) */}
+              {compareLive3DSync && (
+                <div
+                  className={`px-4 py-2 border-b flex items-center justify-between gap-4 flex-wrap text-[11.5px] ${
+                    darkMode
+                      ? 'bg-slate-950/70 border-slate-800 text-slate-200'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                  }`}
+                >
+                  {hasAnyGlb && (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <label className="inline-flex items-center gap-2">
+                        <span className="font-medium whitespace-nowrap">Synced 360° Angle</span>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          value={compareSyncYawDeg}
+                          onChange={(e) => setCompareSyncYawDeg(Number(e.target.value))}
+                          className={`w-36 cursor-pointer ${
+                            darkMode ? 'accent-indigo-400' : 'accent-[#111827]'
+                          }`}
+                        />
+                        <span className="tabular-nums w-10 text-right">{compareSyncYawDeg}°</span>
+                      </label>
+                      <div className="inline-flex items-center gap-1">
+                        {(['front', 'side', 'game', 'orbit'] as const).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setCompareSyncPreset(preset)}
+                            className={`px-2 py-0.5 rounded-md border text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                              compareSyncPreset === preset
+                                ? darkMode
+                                  ? 'bg-white border-white text-slate-900'
+                                  : 'bg-[#111827] border-[#111827] text-white'
+                                : darkMode
+                                ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                                : 'bg-white border-[#e5e7eb] text-[#4b5563] hover:bg-[#f3f4f6]'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasAny2D && (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <label className="inline-flex items-center gap-2">
+                        <span className="font-medium whitespace-nowrap">Synced 2D Zoom</span>
+                        <input
+                          type="range"
+                          min={100}
+                          max={250}
+                          value={Math.round(compareZoom * 100)}
+                          onChange={(e) => setCompareZoom(Number(e.target.value) / 100)}
+                          className={`w-28 cursor-pointer ${
+                            darkMode ? 'accent-indigo-400' : 'accent-[#111827]'
+                          }`}
+                        />
+                        <span className="tabular-nums w-10 text-right">
+                          {Math.round(compareZoom * 100)}%
+                        </span>
+                      </label>
+                      <span className="text-[11px] opacity-75">Drag any 2D pane to pan together</span>
+                      {(compareZoom !== 1 || comparePan.x !== 0 || comparePan.y !== 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompareZoom(1);
+                            setComparePan({ x: 0, y: 0 });
+                          }}
+                          className="underline font-medium cursor-pointer"
+                        >
+                          Reset view
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Compare Grid */}
+              <div className="p-4">
+                <div
+                  className={`grid gap-3 ${
+                    compareList.length === 2
+                      ? 'grid-cols-2'
+                      : compareList.length === 3
+                      ? 'grid-cols-3'
+                      : 'grid-cols-4'
+                  }`}
+                >
+                  {compareList.map((asset) => {
+                    const isGlbItem = Boolean(asset.glbPath) && asset.id !== 'sh-court';
+                    const stageBgCls = compareSilhouette
+                      ? compareSilhouetteLightBg
+                        ? 'bg-slate-100'
+                        : 'bg-slate-950'
+                      : darkMode
+                      ? 'bg-slate-950'
+                      : 'bg-[#f8f9fb]';
+
+                    return (
+                      <div
+                        key={asset.id}
+                        className={`group rounded-xl border overflow-hidden flex flex-col ${
+                          darkMode
+                            ? 'bg-slate-950 border-slate-800'
+                            : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                        }`}
+                      >
+                        <div
+                          onMouseDown={
+                            !isGlbItem && compareLive3DSync
+                              ? (e) => {
+                                  if ((e.target as HTMLElement).closest('button')) return;
+                                  e.preventDefault();
+                                  const startX = e.clientX;
+                                  const startY = e.clientY;
+                                  const origPan = { ...comparePan };
+                                  const onMove = (ev: MouseEvent) => {
+                                    setComparePan({
+                                      x: origPan.x + (ev.clientX - startX),
+                                      y: origPan.y + (ev.clientY - startY),
+                                    });
+                                  };
+                                  const onUp = () => {
+                                    window.removeEventListener('mousemove', onMove);
+                                    window.removeEventListener('mouseup', onUp);
+                                  };
+                                  window.addEventListener('mousemove', onMove);
+                                  window.addEventListener('mouseup', onUp);
+                                }
+                              : undefined
+                          }
+                          className={`relative h-[250px] flex items-end justify-center p-3 border-b border-dashed overflow-hidden ${stageBgCls} ${
+                            darkMode ? 'border-slate-700' : 'border-[#cbd5e1]'
+                          } ${!isGlbItem && compareLive3DSync ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                        >
+                          {isGlbItem && compareLive3DSync && asset.glbPath ? (
+                            <div
+                              className="w-full h-full"
+                              style={silhouetteFilter ? { filter: silhouetteFilter } : undefined}
+                            >
+                              <InteractiveGlbStage
+                                glbPath={asset.glbPath}
+                                hideHud={true}
+                                darkMode={darkMode}
+                                cameraPreset={compareSyncPreset}
+                                rotYOffset={(compareSyncYawDeg * Math.PI) / 180}
+                              />
+                            </div>
+                          ) : isGlbItem && asset.glbPath ? (
+                            <GlbCardThumbnail
+                              glbPath={asset.glbPath}
+                              alt={asset.name}
+                              hideOrbitBtn={true}
+                              darkMode={darkMode}
+                              silhouetteFilter={silhouetteFilter}
+                              onOpenOrbit={() => {
+                                setCompareModalOpen(false);
+                                handleInspectAsset(asset);
+                              }}
+                              onPreviewZoom={(url) =>
+                                openMediaLightbox({
+                                  src: url,
+                                  title: asset.name,
+                                  subtitle: `${asset.version} · ${asset.scaleNote || asset.purpose || ''}`,
+                                })
+                              }
+                            />
+                          ) : asset.image ? (
+                            <>
+                              <img
+                                src={asset.image}
+                                alt={asset.name}
+                                draggable={false}
+                                onClick={
+                                  !compareLive3DSync
+                                    ? () =>
+                                        openMediaLightbox({
+                                          src: asset.image,
+                                          title: asset.name,
+                                          subtitle: `${asset.version} · ${asset.scaleNote || asset.purpose || ''}`,
+                                        })
+                                    : undefined
+                                }
+                                style={{
+                                  transform: compareLive3DSync
+                                    ? `translate(${comparePan.x}px, ${comparePan.y}px) scale(${compareZoom})`
+                                    : undefined,
+                                  filter: silhouetteFilter,
+                                }}
+                                className={`max-h-full max-w-full object-contain select-none transition-transform duration-75 ${
+                                  compareLive3DSync ? '' : 'cursor-zoom-in'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openMediaLightbox({
+                                    src: asset.image,
+                                    title: asset.name,
+                                    subtitle: `${asset.version} · ${asset.scaleNote || asset.purpose || ''}`,
+                                  })
+                                }
+                                title={`Zoom preview of ${asset.name}`}
+                                aria-label={`Zoom preview of ${asset.name}`}
+                                className={`absolute bottom-2 left-2 p-1 rounded-md border opacity-0 group-hover:opacity-100 focus:opacity-100 shadow-2xs transition-opacity cursor-pointer ${
+                                  darkMode
+                                    ? 'bg-slate-900/90 border-slate-700 text-slate-200 hover:bg-white hover:text-slate-900'
+                                    : 'bg-white/90 border-[#e5e7eb] text-[#374151] hover:bg-[#111827] hover:text-white'
+                                }`}
+                              >
+                                <ZoomIn className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : null}
+
+                          {/* 1.7m Human Ruler Scale Overlay */}
+                          {compareShowRuler && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-3 left-2 flex items-end gap-1.5 z-10"
+                            >
+                              <div className="relative h-[76%] w-px bg-amber-500/90 flex flex-col justify-between">
+                                <span className="absolute -top-0.5 left-1.5 px-1 py-0.2 rounded bg-amber-500 text-slate-950 text-[9px] font-bold tabular-nums whitespace-nowrap">
+                                  1.7m
+                                </span>
+                                <span className="w-2 h-px bg-amber-500" />
+                                <span className="relative w-1.5 h-px bg-amber-500/80">
+                                  <span className="absolute left-2 -top-1.5 text-[8.5px] font-semibold tabular-nums text-amber-500">
+                                    0.85m
+                                  </span>
+                                </span>
+                                <span className="w-2 h-px bg-amber-500" />
+                              </div>
+                              {/* Minimal human reference silhouette */}
+                              <svg
+                                viewBox="0 0 24 64"
+                                className="h-[76%] w-4 text-amber-500/45 shrink-0"
+                                fill="currentColor"
+                              >
+                                <circle cx="12" cy="7" r="5" />
+                                <rect x="7" y="14" width="10" height="22" rx="4" />
+                                <rect x="7" y="36" width="4" height="26" rx="2" />
+                                <rect x="13" y="36" width="4" height="26" rx="2" />
+                              </svg>
+                            </div>
+                          )}
+
+                          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#111827]/80 text-white text-[10px] font-medium tabular-nums">
+                            {asset.version}
+                          </span>
+                        </div>
+
+                        <div
+                          className={`p-3 space-y-1.5 ${
+                            darkMode ? 'bg-slate-900 text-slate-100' : 'bg-white text-[#111827]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12.5px] font-semibold truncate">{asset.name}</span>
+                            {renderCardDot(asset)}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {renderOriginBadge(asset)}
+                            {isSharedModularAsset(asset) && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-600/90 text-white text-[9.5px] font-bold">
+                                SM.
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={`text-[11px] line-clamp-1 ${
+                              darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                            }`}
+                          >
+                            {asset.scaleNote || asset.purpose}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCompareModalOpen(false);
+                              handleInspectAsset(asset, !asset.glbPath);
+                            }}
+                            className={`inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer pt-0.5 ${
+                              darkMode ? 'text-slate-200' : 'text-[#111827]'
+                            }`}
+                          >
+                            {asset.glbPath ? (
+                              <>
+                                <RotateCw className="w-3 h-3" />
+                                <span>Open 3D view</span>
+                              </>
+                            ) : (
+                              <>
+                                <Pencil className="w-3 h-3" />
+                                <span>Open Markup</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Fallback 3D Orbit Modal (only used if parent didn't pass onInspect3DModel) */}
       {orbitModalAsset?.glbPath && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`3D Viewer ${orbitModalAsset.name}`}
           className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-6"
           onClick={() => setOrbitModalAsset(null)}
         >
@@ -1918,6 +3309,17 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Right-Click Context Menu for Asset Cards */}
+      <StudioContextMenu
+        open={ctxMenu.open}
+        x={ctxMenu.x}
+        y={ctxMenu.y}
+        items={contextMenuItems}
+        onClose={closeCtxMenu}
+        darkMode={darkMode}
+        title={ctxMenu.target?.name}
+      />
     </div>
   );
 };
