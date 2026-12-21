@@ -15,15 +15,25 @@ import type {
   StorybookSection,
   StudioSimulationDataset,
 } from '../types/studio';
+import type { ReviewQueueAction } from '../types/studio';
 
 export interface ReviewQueueItem {
   itemId: string;
   targetId?: string;
   targetName: string;
-  tab: 'canvas' | 'bible' | 'gallery' | '3d-inspect' | 'kanban' | 'sounds';
+  tab:
+    | 'canvas'
+    | 'bible'
+    | 'gallery'
+    | '3d-inspect'
+    | 'ui-hud'
+    | 'systems'
+    | 'anim-mocap'
+    | 'kanban'
+    | 'sounds';
   note: string;
   attachments: { name: string; previewUrl?: string }[];
-  action: 'note' | 'revert' | 'rollback';
+  action: ReviewQueueAction;
   createdAt: string;
   versionFrom?: string;
   versionTo?: string;
@@ -455,7 +465,7 @@ function deriveInlinePromptExamples(
         mediaSize: '62 KB',
         mediaUrl: '/assets/last-lantern/cutout-strawjack.webp',
       },
-      { type: 'text', text: ' pops cleanly on 1080p stream.' },
+      { type: 'text', text: ' pops cleanly with a clear silhouette.' },
     ],
     'space-hoops': [
       { type: 'text', text: 'Tighten the shoulder armor and #21 jersey using ' },
@@ -528,7 +538,7 @@ export function getInitialReviewQueue(gameId: GameId): ReviewQueueItem[] {
         targetId: 'll-strawjack',
         targetName: 'Strawjack Enemy + Archer Cutout',
         tab: 'gallery',
-        note: 'Tone down glossy highlights on the cloak folds and sharpen rim light so silhouettes pop on 1080p stream.',
+        note: 'Tone down glossy highlights on the cloak folds and sharpen rim light so silhouettes pop with crisp contrast.',
         attachments: [
           { name: 'emberfall-mood-ref.webp', previewUrl: '/assets/last-lantern/concept-keyframe.webp' },
         ],
@@ -1011,11 +1021,11 @@ const FALLBACK_TASKS: KanbanTask[] = [
     userPromptQuote:
       '"Marigold Vale looks too washed-out gray right now — warm up the golden lantern light so paths and heroes pop cleanly on stream!"',
     codexReplySummary:
-      'Applied warm amber firelight grading + lifted hero/road contrast while keeping twilight shadows clean at 1080p stream bitrate.',
+      'Applied warm amber firelight grading + lifted hero/road contrast while keeping twilight shadows clean with crisp contrast.',
     steps: [
       { label: 'Shift shadow tint from flat gray to cool indigo twilight', done: true },
       { label: 'Boost lantern bounce light along main lane & bridge', done: true },
-      { label: 'Run 1080p Twitch readability & silhouette check', done: true },
+      { label: 'Run clean readability & silhouette check', done: true },
       { label: 'Waiting for Boss approval or tweak note', done: false, active: true },
     ],
     proof: {
@@ -1023,7 +1033,7 @@ const FALLBACK_TASKS: KanbanTask[] = [
       afterImage: '/assets/last-lantern/grade-marigold-after.webp',
       beforeLabel: 'Before · Flat Gray Pass',
       afterLabel: 'After · Warm Firelight Grade',
-      metrics: ['+34% Hero Silhouette Contrast', '1080p Bitrate Verified', '60 FPS · 0.2ms LUT'],
+      metrics: ['+34% Hero Silhouette Contrast', 'Crisp Contrast Verified', '60 FPS · 0.2ms LUT'],
       summary:
         'Warm amber firelight separates the playable lane from dark foliage without clipping highlights.',
     },
@@ -1187,7 +1197,7 @@ const FALLBACK_WORKERS: OfficeWorker[] = [
     role: 'Readability QA',
     room: 'qa',
     status: 'qa',
-    bubble: '1080p stream check passed',
+    bubble: 'Clean readability check passed',
     taskId: 'task-marigold-grade',
     xPct: 78,
     yPct: 62,
@@ -1323,7 +1333,7 @@ const FALLBACK_STORYBOOK: StorybookSection[] = [
     title: 'Lantern Keeper, Archer & Strawjack',
     origin: 'Streamer Pick',
     summary:
-      'Readable 1080p silhouettes: hero carries mobile light; Strawjack darts along dark flanks.',
+      'Clear silhouettes: hero carries mobile light; Strawjack darts along dark flanks.',
     linkedNodeId: 'node-roster',
     thumbnail: '/assets/last-lantern/cast-lineup.webp',
   },

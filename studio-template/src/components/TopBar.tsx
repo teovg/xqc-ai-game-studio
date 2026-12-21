@@ -20,6 +20,9 @@ import {
   Play,
   Square,
   Sparkles,
+  Volume2,
+  VolumeX,
+  Keyboard,
 } from 'lucide-react';
 import type { GameId, GameProjectMeta } from '../types/studio';
 
@@ -58,24 +61,17 @@ interface TopBarProps {
   onNotifyPlaytest?: (message: string) => void;
   galleryNeedsLookCount: number;
   kanbanReviewCount: number;
+  activityByGame?: Record<string, { activeCount: number; readyCount: number; buildNumber?: number }>;
+  onOpenShortcuts?: () => void;
+  liveStatus?: 'live' | 'reconnecting';
+  crashSummary?: string | null;
 }
 
-const GAME_ACTIVITY_META: Record<
-  GameId,
-  { count: number; dotCls: string; tooltip: string; buildNumber: number }
-> = {
-  'last-lantern': {
-    count: 4,
-    dotCls: 'bg-emerald-500',
-    tooltip: '4 active tasks · 2 ready',
-    buildNumber: 14,
-  },
-  'space-hoops': {
-    count: 2,
-    dotCls: 'bg-blue-500',
-    tooltip: '2 active tasks · 1 ready',
-    buildNumber: 14,
-  },
+const DEFAULT_ACTIVITY = { activeCount: 0, readyCount: 0, buildNumber: 14 };
+
+const GAME_DOT_CLS: Record<string, string> = {
+  'last-lantern': 'bg-emerald-500',
+  'space-hoops': 'bg-blue-500',
 };
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -87,6 +83,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenSearch,
   darkMode,
   onToggleDarkMode,
+  masterMuted = false,
+  onToggleMasterMute,
   smoothPlay,
   onToggleSmoothPlay,
   askCodexOpen,
@@ -100,6 +98,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNotifyPlaytest,
   galleryNeedsLookCount,
   kanbanReviewCount,
+  activityByGame,
+  onOpenShortcuts,
+  liveStatus = 'live',
+  crashSummary = null,
 }) => {
   const [gameRunning, setGameRunning] = useState(false);
   const [playMenuOpen, setPlayMenuOpen] = useState(false);
@@ -151,7 +153,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [playMenuOpen]);
 
-  const activeBuild = GAME_ACTIVITY_META[activeGame]?.buildNumber ?? 14;
+  const activeBuild = (activityByGame?.[activeGame] ?? DEFAULT_ACTIVITY).buildNumber ?? 14;
 
   const tabs: {
     id: StudioTab;
@@ -260,7 +262,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           {projects.map((project) => {
             const isActive = project.id === activeGame;
             const isLantern = project.id === 'last-lantern';
-            const meta = GAME_ACTIVITY_META[project.id];
+            const activity = activityByGame?.[project.id] ?? DEFAULT_ACTIVITY;
+            const meta = {
+              count: activity.activeCount,
+              dotCls: GAME_DOT_CLS[project.id] ?? 'bg-slate-400',
+              tooltip: `${activity.activeCount} active task${activity.activeCount === 1 ? '' : 's'} · ${activity.readyCount} ready`,
+            };
             return (
               <button
                 key={project.id}
@@ -269,7 +276,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 aria-selected={isActive}
                 onClick={() => onSelectGame(project.id)}
                 title={`${project.name} · ${meta.tooltip}`}
-                className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
                   isActive
                     ? darkMode
                       ? 'bg-slate-700 text-white font-medium shadow-2xs'
@@ -295,7 +302,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span>{isLantern ? 'Last Lantern' : 'Space Hoops'}</span>
                 <span
                   title={meta.tooltip}
-                  className={`inline-flex items-center gap-1 px-1 py-0.5 rounded text-[9.5px] font-medium tabular-nums leading-none ${
+                  className={`inline-flex items-center gap-1 px-1 py-0.5 rounded text-[10.5px] font-medium tabular-nums leading-none ${
                     isActive
                       ? darkMode
                         ? 'bg-slate-800/80 text-slate-200'
@@ -336,7 +343,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onSelectTab(tab.id);
                 }
               }}
-              className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
                   ? darkMode
                     ? 'bg-slate-700 text-white shadow-2xs font-medium'
@@ -374,7 +381,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
               {tab.badge !== undefined && (
                 <span
-                  className={`text-[9px] font-medium tabular-nums px-1 py-0.5 rounded-full leading-none ${
+                  className={`text-[10.5px] font-medium tabular-nums px-1 py-0.5 rounded-full leading-none ${
                     isActive
                       ? darkMode
                         ? 'bg-slate-600 text-slate-100'
@@ -423,7 +430,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 ? `Build #${activeBuild} Running · Click to stop or switch focus`
                 : `Build #${activeBuild} Ready to Play · Click to launch playtest`
             }
-            className={`flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-l-lg text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+            className={`flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-l-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
               gameRunning
                 ? darkMode
                   ? 'hover:bg-emerald-900/70'
@@ -590,13 +597,33 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           onClick={onOpenSearch}
           title="Quick jump to any asset, sound, canvas zone, or task (Ctrl+K)"
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[10px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${utilBtnCls}`}
+          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${utilBtnCls}`}
         >
           <Search className={`w-3 h-3 ${darkMode ? 'text-slate-300' : 'text-[#9ca3af]'}`} />
-          <kbd className={`text-[9.5px] font-medium tabular-nums ${darkMode ? 'text-slate-300' : 'text-[#6b7280]'}`}>
+          <kbd className={`text-[10.5px] font-medium tabular-nums ${darkMode ? 'text-slate-300' : 'text-[#6b7280]'}`}>
             Ctrl+K
           </kbd>
         </button>
+
+        {/* Master Mute (turns rose when muted so audio state is always obvious) */}
+        {onToggleMasterMute && (
+          <button
+            type="button"
+            onClick={onToggleMasterMute}
+            aria-pressed={masterMuted}
+            title={masterMuted ? 'Audio muted · Click to unmute' : 'Mute all studio audio'}
+            aria-label={masterMuted ? 'Unmute all audio' : 'Mute all audio'}
+            className={`w-6.5 h-6.5 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              masterMuted
+                ? darkMode
+                  ? 'border-rose-700 bg-rose-950/70 text-rose-300 hover:bg-rose-900/70'
+                  : 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                : utilBtnCls
+            }`}
+          >
+            {masterMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+        )}
 
         {/* Light / Dark Toggle */}
         <button
@@ -620,10 +647,22 @@ export const TopBar: React.FC<TopBarProps> = ({
                 : 'Open quick walkthrough for this workspace'
             }
             aria-label={activeTab === 'canvas' ? 'Thariq Canvas Tour' : 'Module Tour'}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs shrink-0 ${utilBtnCls}`}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs shrink-0 ${utilBtnCls}`}
           >
             <Sparkles className="w-3 h-3 text-indigo-500 shrink-0" />
-            <span>Tour</span>
+            <span className="hidden min-[1560px]:inline">Tour</span>
+          </button>
+        )}
+
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            className={`w-6.5 h-6.5 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${utilBtnCls}`}
+          >
+            <Keyboard className="w-3.5 h-3.5" />
           </button>
         )}
 
@@ -632,7 +671,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           onClick={onToggleAskCodex}
           title="Ask Codex a quick question in plain English"
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs shrink-0 ${
+          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs shrink-0 ${
             askCodexOpen
               ? darkMode
                 ? 'border-slate-500 bg-slate-700 text-white'
@@ -654,7 +693,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onOpenReviewQueue}
           aria-pressed={queueOpen}
           title={queueOpen ? 'Close docked Review Queue' : 'Open docked Review Queue beside workspace'}
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-medium shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             queueOpen
               ? 'bg-[#c2255c] hover:bg-[#a61e4d] text-white'
               : darkMode
@@ -665,7 +704,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <ListChecks className="w-3 h-3 shrink-0 opacity-90" />
           <span>Queue</span>
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[9px] font-medium tabular-nums leading-none ${
+            className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums leading-none ${
               queueOpen
                 ? 'bg-white/20 text-white'
                 : darkMode
@@ -676,6 +715,36 @@ export const TopBar: React.FC<TopBarProps> = ({
             {reviewQueueCount}
           </span>
         </button>
+
+        {/* Live connection status (dot only on narrower screens to keep one row) */}
+        <span
+          role="status"
+          title={
+            crashSummary
+              ? `Studio needs attention · ${crashSummary}`
+              : liveStatus === 'reconnecting'
+              ? 'Reconnecting to Codex…'
+              : 'Live · connected to Codex'
+          }
+          className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-full border text-[11px] font-medium leading-none shrink-0 ${
+            liveStatus === 'reconnecting'
+              ? darkMode
+                ? 'border-amber-700 bg-amber-950/60 text-amber-300'
+                : 'border-amber-200 bg-amber-50 text-amber-700'
+              : darkMode
+              ? 'border-emerald-800 bg-emerald-950/50 text-emerald-300'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              liveStatus === 'reconnecting' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+            }`}
+          />
+          <span className="hidden min-[1560px]:inline">
+            {liveStatus === 'reconnecting' ? 'Reconnecting' : 'Live'}
+          </span>
+        </span>
       </div>
     </header>
   );

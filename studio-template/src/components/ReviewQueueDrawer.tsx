@@ -22,8 +22,14 @@ import {
   ChevronLeft,
   ChevronDown,
   Filter,
+  GripVertical,
+  ArrowUpRight,
+  CheckCircle2,
+  MessageSquareWarning,
+  Hammer,
+  History,
 } from 'lucide-react';
-import type { GameId, GameProjectMeta } from '../types/studio';
+import type { GameId, GameProjectMeta, ReviewQueueAction } from '../types/studio';
 import type {
   ActiveBatchItem,
   ReviewQueueItem,
@@ -52,10 +58,50 @@ const TAB_DISPLAY_LABELS: Record<StudioTab, string> = {
   sounds: 'Sounds',
 };
 
-function getQueueItemCategory(item: DrawerQueueItem): string {
+export function getQueueItemCategory(item: DrawerQueueItem): string {
   if (item.category && item.category.trim()) return item.category.trim();
   return TAB_DISPLAY_LABELS[item.tab] ?? item.tab;
 }
+
+interface ActionBadgeSpec {
+  label: string;
+  icon: React.ReactNode;
+  light: string;
+  dark: string;
+}
+
+const ACTION_BADGES: Partial<Record<ReviewQueueAction, ActionBadgeSpec>> = {
+  approve: {
+    label: 'Approve',
+    icon: <CheckCircle2 className="w-3 h-3" />,
+    light: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    dark: 'bg-emerald-950/70 text-emerald-200 border-emerald-700',
+  },
+  'request-change': {
+    label: 'Change',
+    icon: <MessageSquareWarning className="w-3 h-3" />,
+    light: 'bg-amber-100 text-rose-800 border-amber-300',
+    dark: 'bg-amber-950/70 text-rose-200 border-amber-700',
+  },
+  'build-step': {
+    label: 'Build step',
+    icon: <Hammer className="w-3 h-3" />,
+    light: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    dark: 'bg-indigo-950/70 text-sky-200 border-indigo-700',
+  },
+  revert: {
+    label: 'Revert',
+    icon: <RotateCcw className="w-3 h-3" />,
+    light: 'bg-amber-100 text-amber-800 border-amber-200',
+    dark: 'bg-amber-950/70 text-amber-200 border-amber-700',
+  },
+  rollback: {
+    label: 'Rollback',
+    icon: <History className="w-3 h-3" />,
+    light: 'bg-rose-100 text-rose-800 border-rose-200',
+    dark: 'bg-rose-950/70 text-rose-200 border-rose-700',
+  },
+};
 
 interface PlaytestWaveNote {
   id: string;
@@ -157,7 +203,7 @@ interface ReviewQueueDrawerProps {
     tab: StudioTab;
     note: string;
     attachments: AttachedMedia[];
-    action: 'note' | 'revert';
+    action?: ReviewQueueAction;
   }) => void;
   onAddBatchToReviewQueue?: (
     entries: {
@@ -166,12 +212,17 @@ interface ReviewQueueDrawerProps {
       tab: StudioTab;
       note: string;
       attachments: AttachedMedia[];
-      action: 'note' | 'revert';
+      action?: ReviewQueueAction;
     }[],
     summaryMessage: string
   ) => void;
   otherActiveGameName?: string | null;
   darkMode?: boolean;
+  onReorderItem?: (fromIndex: number, toIndex: number) => void;
+  onJumpToItem?: (item: DrawerQueueItem) => void;
+  onClearQueue?: () => void;
+  onRemoveCategory?: (category: string) => void;
+  onSendCategory?: (category: string) => void;
 }
 
 const cleanDisplayTitle = (title: string) =>
@@ -196,7 +247,16 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
   onAddBatchToReviewQueue,
   otherActiveGameName,
   darkMode = false,
+  onReorderItem,
+  onJumpToItem,
+  onClearQueue,
+  onRemoveCategory,
+  onSendCategory,
 }) => {
+  const [dragArmedId, setDragArmedId] = useState<string | null>(null);
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
+  const [confirmClear, setConfirmClear] = useState<boolean>(false);
   const [copiedPayload, setCopiedPayload] = useState<string | null>(null);
   const [sentFlash, setSentFlash] = useState<boolean>(false);
   const [drawerView, setDrawerView] = useState<'queue' | 'history'>('queue');
@@ -248,6 +308,12 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
       setActiveCategoryFilter('ALL');
     }
   }, [activeCategoryFilter, categoryCounts]);
+
+  useEffect(() => {
+    if (!confirmClear) return undefined;
+    const t = window.setTimeout(() => setConfirmClear(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [confirmClear]);
 
   const filteredItems = useMemo(() => {
     if (activeCategoryFilter === 'ALL') return items;
@@ -305,6 +371,19 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
     }
   };
 
+  const handleAsideKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  const resetDrag = () => {
+    setDragArmedId(null);
+    setDragFromIdx(null);
+    setDropOverIdx(null);
+  };
+
   const inlineCategories = categoryCounts.slice(0, 4);
   const overflowCategories = categoryCounts.slice(4);
 
@@ -321,6 +400,7 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
       />
       <aside
         aria-label="Review Queue"
+        onKeyDown={handleAsideKeyDown}
         style={{ width: drawerWidth }}
         className={`max-w-[56vw] shrink-0 h-full flex flex-col border-l shadow-lg ${
           darkMode
@@ -492,7 +572,7 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                   </button>
                   <div className="min-w-0 flex-1 space-y-1">
                     <span
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border ${
                         entry.sourceKind === 'voice'
                           ? darkMode
                             ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
@@ -594,7 +674,7 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                       </div>
                     </div>
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${pill.cls}`}
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${pill.cls}`}
                     >
                       {pill.label}
                     </span>
@@ -752,6 +832,59 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
               </div>
             )}
 
+            {/* Bulk actions: Clear All + category-scoped Send / Clear */}
+            {items.length > 0 && (onClearQueue || (activeCategoryFilter !== 'ALL' && (onSendCategory || onRemoveCategory))) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeCategoryFilter !== 'ALL' && onSendCategory && filteredItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onSendCategory(activeCategoryFilter)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#c2255c] hover:bg-[#a61e4d] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>Send only {activeCategoryFilter} ({filteredItems.length})</span>
+                  </button>
+                )}
+                {activeCategoryFilter !== 'ALL' && onRemoveCategory && filteredItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveCategory(activeCategoryFilter)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-800 border-slate-600 text-rose-300 hover:bg-slate-700'
+                        : 'bg-white border-slate-200 text-rose-700 hover:bg-rose-50'
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Clear {activeCategoryFilter}</span>
+                  </button>
+                )}
+                {onClearQueue && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirmClear) {
+                        setConfirmClear(false);
+                        onClearQueue();
+                      } else {
+                        setConfirmClear(true);
+                      }
+                    }}
+                    className={`ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                      confirmClear
+                        ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{confirmClear ? `Confirm clear ${items.length}?` : 'Clear All'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Optional expandable In-Game Notes preview right above pending items */}
             {notesExpanded && (
               <div
@@ -830,7 +963,32 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                 return (
                   <div
                     key={item.itemId}
-                    className={`rounded-xl border p-3 space-y-2 ${
+                    draggable={Boolean(onReorderItem) && dragArmedId === item.itemId}
+                    onDragStart={(e) => {
+                      if (!onReorderItem) return;
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', item.itemId);
+                      setDragFromIdx(realIdx);
+                    }}
+                    onDragOver={(e) => {
+                      if (!onReorderItem || dragFromIdx === null) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dropOverIdx !== realIdx) setDropOverIdx(realIdx);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (onReorderItem && dragFromIdx !== null && dragFromIdx !== realIdx) {
+                        onReorderItem(dragFromIdx, realIdx);
+                      }
+                      resetDrag();
+                    }}
+                    onDragEnd={resetDrag}
+                    className={`${
+                      dragFromIdx !== null && dropOverIdx === realIdx && dragFromIdx !== realIdx
+                        ? 'ring-2 ring-indigo-400 ring-offset-1'
+                        : ''
+                    } ${dragFromIdx === realIdx ? 'opacity-50' : ''} rounded-xl border p-3 space-y-2 ${
                       darkMode
                         ? 'bg-slate-800/80 border-slate-700'
                         : 'bg-white border-slate-200 shadow-2xs'
@@ -838,8 +996,19 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
+                        {onReorderItem && (
+                          <span
+                            onMouseDown={() => setDragArmedId(item.itemId)}
+                            onMouseUp={() => setDragArmedId(null)}
+                            title="Drag to reorder"
+                            aria-label="Drag to reorder"
+                            className="shrink-0 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-600"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                         <span
-                          className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ${
+                          className={`text-[11px] font-bold uppercase px-1.5 py-0.5 rounded border shrink-0 ${
                             darkMode
                               ? 'bg-slate-700 text-slate-200 border-slate-600'
                               : 'bg-slate-100 text-slate-700 border-slate-200'
@@ -847,10 +1016,16 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                         >
                           {categoryLabel}
                         </span>
-                        {item.action === 'revert' && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 flex items-center gap-0.5 shrink-0">
-                            <RotateCcw className="w-2.5 h-2.5" />
-                            Revert
+                        {ACTION_BADGES[item.action] && (
+                          <span
+                            className={`text-[11px] font-bold px-1.5 py-0.5 rounded border flex items-center gap-1 shrink-0 ${
+                              darkMode
+                                ? ACTION_BADGES[item.action]?.dark
+                                : ACTION_BADGES[item.action]?.light
+                            }`}
+                          >
+                            {ACTION_BADGES[item.action]?.icon}
+                            {ACTION_BADGES[item.action]?.label}
                           </span>
                         )}
                         <span className="text-[12.5px] font-semibold truncate">
@@ -944,6 +1119,22 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                         }`}
                       />
                     </div>
+
+                    {onJumpToItem && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToItem(item)}
+                        title={`Jump to this item in ${TAB_DISPLAY_LABELS[item.tab]}`}
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          darkMode
+                            ? 'text-sky-400 hover:text-sky-300'
+                            : 'text-indigo-700 hover:text-indigo-900'
+                        }`}
+                      >
+                        <span>Open in {TAB_DISPLAY_LABELS[item.tab]}</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    )}
 
                     {item.attachments.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">

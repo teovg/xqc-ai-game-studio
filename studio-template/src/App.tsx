@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import type {
+  BibleToStorySyncEntry,
   GalleryAssetItem,
   GameId,
   InlinePromptSegment,
+  ReviewQueueAction,
   SyncedStoryNodeEntry,
 } from './types/studio';
 import {
@@ -17,7 +19,9 @@ import {
 } from './utils/studioAdapters';
 import { TopBar, type StudioTab } from './components/TopBar';
 import { CommandPalette } from './components/CommandPalette';
-import { ReviewQueueDrawer, type DrawerQueueItem } from './components/ReviewQueueDrawer';
+import { ReviewQueueDrawer, getQueueItemCategory, type DrawerQueueItem } from './components/ReviewQueueDrawer';
+import { ShortcutSheetModal } from './components/ShortcutSheetModal';
+import { hasActiveLocalUndo, isEditableTarget } from './hooks/useStudioHistory';
 import { HelpModal, AskCodexPopover } from './components/HelpAndAskModals';
 import { MediaLightbox } from './components/MediaLightbox';
 import { ResizeHandle } from './components/ResizeHandle';
@@ -162,6 +166,18 @@ export default function App() {
   const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerOpen, setBibleDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerWidth, setBibleDrawerWidth] = useState<number>(500);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [crashSummary, setCrashSummary] = useState<string | null>(null);
+  const [pendingPinnedCanvasMedia, setPendingPinnedCanvasMedia] = useState<{
+    title: string;
+    src?: string;
+  } | null>(null);
+  const [syncedBibleUpdatesByGame, setSyncedBibleUpdatesByGame] = useState<
+    Record<string, BibleToStorySyncEntry[]>
+  >({
+    'last-lantern': [],
+    'space-hoops': [],
+  });
   const [tourOpenNonce, setTourOpenNonce] = useState<number>(0);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [infoToast, setInfoToast] = useState<string | null>(null);
@@ -193,6 +209,21 @@ export default function App() {
   const handleSyncStoryNodeToBible = useCallback(
     (entry: SyncedStoryNodeEntry) => {
       setSyncedStoryNodesByGame((prev) => {
+        const current = prev[activeGame] ?? [];
+        const idx = current.findIndex((item) => item.nodeId === entry.nodeId);
+        const next =
+          idx >= 0
+            ? current.map((item, i) => (i === idx ? entry : item))
+            : [...current, entry];
+        return { ...prev, [activeGame]: next };
+      });
+    },
+    [activeGame]
+  );
+
+  const handleSyncBibleToStory = useCallback(
+    (entry: BibleToStorySyncEntry) => {
+      setSyncedBibleUpdatesByGame((prev) => {
         const current = prev[activeGame] ?? [];
         const idx = current.findIndex((item) => item.nodeId === entry.nodeId);
         const next =
@@ -272,6 +303,21 @@ export default function App() {
     };
   }, []);
 
+  // Pin-to-Canvas bridge: any tab can dispatch `studio:pin-to-canvas` with { title, src }
+  useEffect(() => {
+    const onPin = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ title?: string; src?: string } | undefined>).detail;
+      const title = detail?.title?.trim() || 'media';
+      setPendingPinnedCanvasMedia({ title, src: detail?.src });
+      prevTabBeforeWelcomeRef.current = 'canvas';
+      setHelpOpen(false);
+      setActiveTab('canvas');
+      triggerInfoToast(`Pinned '${title}' to Canvas`);
+    };
+    window.addEventListener('studio:pin-to-canvas', onPin);
+    return () => window.removeEventListener('studio:pin-to-canvas', onPin);
+  }, [triggerInfoToast]);
+
   // Sync URL query params cleanly on switch
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -298,40 +344,111 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Global Ctrl+K & Ctrl+Z shortcuts
+  // Global shortcuts: Ctrl+K, Ctrl+Z, ?, Alt+1..8, Q, B and LIFO Escape
   useEffect(() => {
+    const TAB_ORDER: StudioTab[] = [
+      'kanban',
+      'canvas',
+      'bible',
+      'gallery',
+      'ui-hud',
+      'systems',
+      'anim-mocap',
+      'sounds',
+    ];
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const isEditable = isEditableTarget(e.target);
+      const mod = e.ctrlKey || e.metaKey;
+      const lower = e.key.toLowerCase();
+
+      if (mod && lower === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === 'z' &&
-        undoToast
-      ) {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase();
-        const isEditable =
-          tag === 'input' ||
-          tag === 'textarea' ||
-          Boolean(target?.isContentEditable);
-        if (!isEditable) {
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && lower === 'z') {
+        if (undoToast && !isEditable && !hasActiveLocalUndo()) {
           e.preventDefault();
           handleRunUndo();
         }
-      } else if (e.key === 'Escape') {
-        setSearchOpen(false);
-        if (helpOpen) {
+        return;
+      }
+
+      if (e.altKey && !mod) {
+        const match = /^Digit([1-8])$/.exec(e.code);
+        if (match) {
+          e.preventDefault();
+          const tab = TAB_ORDER[Number(match[1]) - 1];
+          setHelpOpen(false);
+          if (tab === 'bible') setBibleDrawerOpen(false);
+          prevTabBeforeWelcomeRef.current = tab;
+          setActiveTab(tab);
+          setHighlightId(null);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        // Strict LIFO: close only the topmost open layer
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+        } else if (searchOpen) {
+          setSearchOpen(false);
+        } else if (askCodexOpen) {
+          setAskCodexOpen(false);
+        } else if (helpOpen) {
           setHelpOpen(false);
           setActiveTab(prevTabBeforeWelcomeRef.current);
+        } else if (queueDrawerOpen) {
+          setQueueDrawerOpen(false);
+        } else if (bibleDrawerOpen) {
+          setBibleDrawerOpen(false);
         }
-        setAskCodexOpen(false);
+        return;
+      }
+
+      if (isEditable || mod || e.altKey) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (lower === 'q' || lower === 'b') {
+        const layerOpen =
+          shortcutsOpen ||
+          searchOpen ||
+          helpOpen ||
+          askCodexOpen ||
+          document.querySelector('[role="dialog"], [role="menu"]') !== null;
+        if (layerOpen) return;
+        if (lower === 'q') {
+          e.preventDefault();
+          setBibleDrawerOpen(false);
+          setQueueDrawerOpen((v) => !v);
+        } else if (activeTab !== 'bible') {
+          e.preventDefault();
+          setQueueDrawerOpen(false);
+          setBibleDrawerOpen((v) => !v);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undoToast, handleRunUndo, helpOpen]);
+  }, [
+    undoToast,
+    handleRunUndo,
+    helpOpen,
+    shortcutsOpen,
+    searchOpen,
+    askCodexOpen,
+    queueDrawerOpen,
+    bibleDrawerOpen,
+    activeTab,
+  ]);
 
   // Subscribe to offscreen GLB thumbnail queue
   useEffect(() => {
@@ -434,7 +551,7 @@ export default function App() {
       tab: StudioTab;
       note: string;
       attachments?: AttachedMedia[];
-      action?: 'note' | 'revert';
+      action?: ReviewQueueAction;
     }) => {
       const newItem: DrawerQueueItem = {
         itemId: `rq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -458,6 +575,8 @@ export default function App() {
       const actionLabel =
         entry.action === 'revert'
           ? `Queued revert for ${entry.targetName}`
+          : entry.action === 'rollback'
+          ? `Queued rollback for ${entry.targetName}`
           : `Added ${entry.targetName} to Queue`;
       triggerUndoToast(actionLabel, () => {
         setQueuesByGame((prev) => ({
@@ -479,7 +598,7 @@ export default function App() {
         tab: StudioTab;
         note: string;
         attachments?: AttachedMedia[];
-        action?: 'note' | 'revert';
+        action?: ReviewQueueAction;
       }[],
       summaryMessage: string
     ) => {
@@ -575,6 +694,125 @@ export default function App() {
     });
   };
 
+  const handleReorderQueueItem = (fromIdx: number, toIdx: number) => {
+    setQueuesByGame((prev) => {
+      const list = [...(prev[activeGame] || [])];
+      if (
+        fromIdx === toIdx ||
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= list.length ||
+        toIdx >= list.length
+      ) {
+        return prev;
+      }
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      return { ...prev, [activeGame]: list };
+    });
+  };
+
+  const handleClearQueue = () => {
+    const gameSnapshot = activeGame;
+    const snapshot = queuesByGame[gameSnapshot] || [];
+    if (snapshot.length === 0) return;
+    setQueuesByGame((prev) => ({ ...prev, [gameSnapshot]: [] }));
+    triggerUndoToast(
+      `Cleared ${snapshot.length} item${snapshot.length === 1 ? '' : 's'} from Queue`,
+      () => {
+        setQueuesByGame((prev) => ({
+          ...prev,
+          [gameSnapshot]: [...snapshot, ...(prev[gameSnapshot] || [])],
+        }));
+      }
+    );
+  };
+
+  // Put matched items back at their original positions after an undo
+  const restoreQueueOrder = (
+    before: DrawerQueueItem[],
+    matchedIds: Set<string>,
+    current: DrawerQueueItem[]
+  ): DrawerQueueItem[] => {
+    const currentMap = new Map(current.map((item) => [item.itemId, item]));
+    const beforeIds = new Set(before.map((item) => item.itemId));
+    const restored = before
+      .filter((item) => matchedIds.has(item.itemId) || currentMap.has(item.itemId))
+      .map((item) => currentMap.get(item.itemId) ?? item);
+    const addedSince = current.filter((item) => !beforeIds.has(item.itemId));
+    return [...addedSince, ...restored];
+  };
+
+  const handleRemoveQueueCategory = (cat: string) => {
+    const gameSnapshot = activeGame;
+    const before = queuesByGame[gameSnapshot] || [];
+    const matched = before.filter((item) => getQueueItemCategory(item) === cat);
+    if (matched.length === 0) return;
+    const matchedIds = new Set(matched.map((item) => item.itemId));
+    setQueuesByGame((prev) => ({
+      ...prev,
+      [gameSnapshot]: (prev[gameSnapshot] || []).filter((item) => !matchedIds.has(item.itemId)),
+    }));
+    triggerUndoToast(`Cleared ${matched.length} ${cat} item${matched.length === 1 ? '' : 's'}`, () => {
+      setQueuesByGame((prev) => ({
+        ...prev,
+        [gameSnapshot]: restoreQueueOrder(before, matchedIds, prev[gameSnapshot] || []),
+      }));
+    });
+  };
+
+  const handleSendQueueCategory = (cat: string) => {
+    const gameSnapshot = activeGame;
+    const before = queuesByGame[gameSnapshot] || [];
+    const matched = before.filter((item) => getQueueItemCategory(item) === cat);
+    if (matched.length === 0) return;
+    const matchedIds = new Set(matched.map((item) => item.itemId));
+    const sentRecordId = `sent-${Date.now()}`;
+    const summaryNames =
+      matched
+        .slice(0, 2)
+        .map((i) => i.targetName)
+        .join(' · ') + (matched.length > 2 ? ` + ${matched.length - 2} more` : '');
+    const newRecord: SentQueueRecord = {
+      id: sentRecordId,
+      gameId: gameSnapshot,
+      revision: currentRevision,
+      sentAt: 'Just now',
+      itemCount: matched.length,
+      summary: `${cat}: ${summaryNames}`,
+    };
+    setSentHistory((prev) => [newRecord, ...prev]);
+    setQueuesByGame((prev) => ({
+      ...prev,
+      [gameSnapshot]: (prev[gameSnapshot] || []).filter((item) => !matchedIds.has(item.itemId)),
+    }));
+    setRevisionsByGame((prev) => ({
+      ...prev,
+      [gameSnapshot]: (prev[gameSnapshot] || 1) + 1,
+    }));
+    triggerUndoToast(
+      `Sent ${matched.length} ${cat} item${matched.length === 1 ? '' : 's'} to Codex · ${activeProject.name}`,
+      () => {
+        setQueuesByGame((prev) => ({
+          ...prev,
+          [gameSnapshot]: restoreQueueOrder(before, matchedIds, prev[gameSnapshot] || []),
+        }));
+        setSentHistory((prev) => prev.filter((rec) => rec.id !== sentRecordId));
+      }
+    );
+  };
+
+  const handleJumpToQueueItem = (item: DrawerQueueItem) => {
+    setHelpOpen(false);
+    if (item.tab === 'bible') setBibleDrawerOpen(false);
+    if (item.tab === '3d-inspect' && item.targetId) {
+      setInspected3DAssetId(item.targetId);
+    }
+    prevTabBeforeWelcomeRef.current = item.tab;
+    setActiveTab(item.tab);
+    setHighlightId(item.targetId ?? null);
+  };
+
   const handleRemoveQueueItem = (itemId: string) => {
     const gameSnapshot = activeGame;
     const prevList = queuesByGame[gameSnapshot] || [];
@@ -601,7 +839,7 @@ export default function App() {
     const stamp = `[STUDIO_QUEUE projectId=${activeGame} name="${activeProject.name}" rev=${currentRevision}]`;
     const lines = currentQueue.map(
       (item, idx) =>
-        `${idx + 1}. [${item.tab.toUpperCase()}${item.action === 'revert' ? ' · REVERT' : ''}] ${
+        `${idx + 1}. [${item.tab.toUpperCase()}${item.action !== 'note' ? ` · ${item.action.toUpperCase()}` : ''}] ${
           item.targetName
         }: ${item.note}${
           item.attachments.length > 0
@@ -669,6 +907,26 @@ export default function App() {
     [dataset.tasks, activeGame]
   );
 
+  const activityByGame = useMemo(() => {
+    const out: Record<string, { activeCount: number; readyCount: number; buildNumber?: number }> = {};
+    for (const project of dataset.projects) {
+      const gameTasks = dataset.tasks.filter((t) => t.gameId === project.id);
+      const activeCount = gameTasks.filter(
+        (t) => t.column === 'queued' || t.column === 'in_progress'
+      ).length;
+      const reviewTasks = gameTasks.filter((t) => t.column === 'review').length;
+      const readyAssets = dataset.galleryAssets.filter(
+        (a) => a.gameId === project.id && a.status === 'approved' && a.freshness !== 'outdated'
+      ).length;
+      out[project.id] = {
+        activeCount,
+        readyCount: reviewTasks + readyAssets,
+        buildNumber: 14,
+      };
+    }
+    return out;
+  }, [dataset.projects, dataset.tasks, dataset.galleryAssets]);
+
   const otherActiveGameName = useMemo(() => {
     const other = dataset.projects.find((p) => p.id !== activeGame);
     return activeGame === 'space-hoops' && other ? other.name : null;
@@ -724,7 +982,70 @@ export default function App() {
         onNotifyPlaytest={triggerInfoToast}
         galleryNeedsLookCount={galleryNeedsLookCount}
         kanbanReviewCount={kanbanReviewCount}
+        activityByGame={activityByGame}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        liveStatus="live"
+        crashSummary={crashSummary}
       />
+
+      {/* Non-blocking Crash Shield banner */}
+      {crashSummary && (
+        <div
+          role="alert"
+          className={`shrink-0 flex items-center gap-3 px-4 py-2 border-b text-[12px] ${
+            darkMode
+              ? 'bg-rose-950/60 border-rose-800 text-rose-100'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span className="font-semibold shrink-0">Crash Shield</span>
+          <span className="min-w-0 flex-1 truncate">{crashSummary}</span>
+          <button
+            type="button"
+            onClick={() => {
+              handleAddToReviewQueue({
+                targetName: 'Crash fix',
+                tab: activeTab,
+                note: `Please fix this crash: ${crashSummary}`,
+                attachments: [],
+                action: 'build-step',
+              });
+              setCrashSummary(null);
+            }}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-[#c2255c] hover:bg-[#a61e4d] text-white text-[11.5px] font-semibold transition-colors cursor-pointer"
+          >
+            Queue fix
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              handleAddToReviewQueue({
+                targetName: 'Last working build',
+                tab: activeTab,
+                note: 'Restore the last working build.',
+                attachments: [],
+                action: 'rollback',
+              });
+              setCrashSummary(null);
+            }}
+            className={`shrink-0 px-2.5 py-1 rounded-lg border text-[11.5px] font-semibold transition-colors cursor-pointer ${
+              darkMode
+                ? 'bg-slate-900 border-rose-700 text-rose-200 hover:bg-slate-800'
+                : 'bg-white border-rose-300 text-rose-800 hover:bg-rose-100'
+            }`}
+          >
+            Restore last working build
+          </button>
+          <button
+            type="button"
+            onClick={() => setCrashSummary(null)}
+            aria-label="Dismiss crash banner"
+            className="shrink-0 p-1 rounded transition-colors cursor-pointer opacity-70 hover:opacity-100"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main Active Studio Workspace + Docked Push-Aside Review Queue */}
       <main className="flex-1 flex min-h-0 overflow-hidden">
@@ -934,6 +1255,11 @@ export default function App() {
           }}
           onAddToReviewQueue={handleAddToReviewQueue}
           onAddBatchToReviewQueue={handleAddBatchToReviewQueue}
+          onReorderItem={handleReorderQueueItem}
+          onJumpToItem={handleJumpToQueueItem}
+          onClearQueue={handleClearQueue}
+          onRemoveCategory={handleRemoveQueueCategory}
+          onSendCategory={handleSendQueueCategory}
           otherActiveGameName={otherActiveGameName}
           darkMode={darkMode}
         />
@@ -948,6 +1274,13 @@ export default function App() {
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         onToggleQueue={() => setQueueDrawerOpen((v) => !v)}
+        onToggleBibleDrawer={() => {
+          if (activeTab === 'bible') return;
+          setQueueDrawerOpen(false);
+          setBibleDrawerOpen((v) => !v);
+        }}
+        onToggleMute={() => setMasterMuted((v) => !v)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenWelcome={() => {
           prevTabBeforeWelcomeRef.current = activeTab;
           setHelpOpen(true);
@@ -957,6 +1290,14 @@ export default function App() {
           setActiveTab(tab);
           setHighlightId(selectId ?? null);
         }}
+      />
+
+      {/* Keyboard Shortcuts Sheet (?) */}
+      <ShortcutSheetModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        activeTab={activeTab}
+        darkMode={darkMode}
       />
 
       {/* Start Here · Studio & Proven Method Modal */}

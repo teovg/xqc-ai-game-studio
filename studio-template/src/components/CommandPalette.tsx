@@ -16,6 +16,9 @@ import {
   Sun,
   ListChecks,
   Sparkles,
+  Volume2,
+  Keyboard,
+  Clock,
 } from 'lucide-react';
 import type { GameId } from '../types/studio';
 import type { NormalizedStudioDataset } from '../utils/studioAdapters';
@@ -30,8 +33,53 @@ interface CommandPaletteProps {
   onToggleDarkMode?: () => void;
   onToggleQueue?: () => void;
   onOpenWelcome?: () => void;
+  onToggleBibleDrawer?: () => void;
+  onToggleMute?: () => void;
+  onOpenShortcuts?: () => void;
+  storyNodes?: { id: string; label: string; gameId: GameId }[];
+  uiScreens?: { id: string; label: string; gameId: GameId }[];
   onNavigate: (opts: { game?: GameId; tab: StudioTab; selectId?: string }) => void;
 }
+
+const RECENT_KEY = 'studio:recent-jumps';
+const RECENT_MAX = 5;
+
+function readRecentIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentIds(ids: string[]): void {
+  try {
+    window.localStorage.setItem(RECENT_KEY, JSON.stringify(ids.slice(0, RECENT_MAX)));
+  } catch {
+    // ignore storage failure
+  }
+}
+
+function metaGameId(item: object, fallback: GameId): GameId {
+  const g = (item as Record<string, unknown>).gameId;
+  return typeof g === 'string' && g.length > 0 ? g : fallback;
+}
+
+const DEFAULT_STORY_LABELS: { id: string; label: string }[] = [
+  { id: 'story-flow', label: 'Story Flow' },
+  { id: 'combat-rules', label: 'Combat Rules' },
+  { id: 'hit-feel', label: 'Hit Feel & Juice' },
+];
+
+const DEFAULT_UI_LABELS: { id: string; label: string }[] = [
+  { id: 'hud-main', label: 'In-game HUD' },
+  { id: 'menu-main', label: 'Menus & Pause Screen' },
+  { id: 'upgrade-cards', label: 'Upgrade Cards' },
+];
 
 interface PaletteItem {
   id: string;
@@ -40,16 +88,23 @@ interface PaletteItem {
   keywords?: string;
   group:
     | 'Go to'
+    | 'Recent'
     | 'Actions'
     | 'Canvas Zones'
     | 'Game Bible'
     | '3D & Assets'
     | 'Kanban Tasks'
-    | 'Sounds Lab';
+    | 'Sounds Lab'
+    | 'Story & Rules'
+    | 'Game UI'
+    | 'Animations';
   game?: GameId;
   tab?: StudioTab;
   targetId?: string;
   action?: () => void;
+  /** For Recent copies: the original item's group/id so icons stay accurate. */
+  iconGroup?: PaletteItem['group'];
+  iconId?: string;
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
@@ -61,19 +116,31 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleDarkMode,
   onToggleQueue,
   onOpenWelcome,
+  onToggleBibleDrawer,
+  onToggleMute,
+  onOpenShortcuts,
+  storyNodes,
+  uiScreens,
   onNavigate,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showAllGames, setShowAllGames] = useState(false);
+  const [recentIds, setRecentIds] = useState<string[]>(() => readRecentIds());
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) {
       setQuery('');
       setSelectedIndex(0);
+    } else {
+      setRecentIds(readRecentIds());
     }
   }, [open]);
+
+  const gameName = (id: GameId): string =>
+    dataset.projects.find((p) => p.id === id)?.name ??
+    (id === 'last-lantern' ? 'The Last Lantern' : id === 'space-hoops' ? 'Space Hoops' : String(id));
 
   const items = useMemo<PaletteItem[]>(() => {
     const out: PaletteItem[] = [
@@ -104,6 +171,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         action: () => onToggleQueue?.(),
       },
       {
+        id: 'act-bible-drawer',
+        label: 'Toggle Game Bible Drawer',
+        sublabel: 'Peek at your Game Bible beside the current workspace',
+        keywords: 'bible drawer peek cite docs',
+        group: 'Actions',
+        action: () => onToggleBibleDrawer?.(),
+      },
+      {
+        id: 'act-mute',
+        label: 'Toggle Mute',
+        sublabel: 'Mute or unmute all studio audio',
+        keywords: 'mute unmute audio sound volume',
+        group: 'Actions',
+        action: () => onToggleMute?.(),
+      },
+      {
+        id: 'act-shortcuts',
+        label: 'Keyboard Shortcuts',
+        sublabel: 'See every shortcut for this workspace (?)',
+        keywords: 'keyboard shortcuts keys hotkeys help',
+        group: 'Actions',
+        action: () => onOpenShortcuts?.(),
+      },
+      {
         id: 'act-welcome',
         label: 'Open Welcome & Shortcuts',
         sublabel: 'Overview of all 8 workspaces & keyboard shortcuts',
@@ -114,23 +205,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     ];
 
     for (const z of dataset.canvasZones) {
+      const zoneGame = metaGameId(z, activeGame);
       out.push({
-        id: `zone-${z.id}`,
+        id: `zone-${zoneGame}-${z.id}`,
         label: z.label,
-        sublabel: 'Canvas Zone · The Last Lantern',
+        sublabel: `Canvas Zone · ${gameName(zoneGame)}`,
         group: 'Canvas Zones',
-        game: 'last-lantern',
+        game: zoneGame,
         tab: 'canvas',
         targetId: z.id,
       });
     }
     for (const sec of dataset.storybook) {
+      const secGame = metaGameId(sec, activeGame);
       out.push({
-        id: `sb-${sec.id}`,
+        id: `sb-${secGame}-${sec.id}`,
         label: sec.title,
         sublabel: `${sec.category} · ${sec.origin}`,
         group: 'Game Bible',
-        game: 'last-lantern',
+        game: secGame,
         tab: 'bible',
         targetId: sec.id,
       });
@@ -168,8 +261,60 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         targetId: snd.id,
       });
     }
+    const storyList = storyNodes ?? DEFAULT_STORY_LABELS.map((s) => ({ ...s, gameId: activeGame }));
+    for (const node of storyList) {
+      out.push({
+        id: `story-${node.gameId}-${node.id}`,
+        label: node.label,
+        sublabel: `Story & Rules · ${gameName(node.gameId)}`,
+        keywords: 'story rules flow node mechanics',
+        group: 'Story & Rules',
+        game: node.gameId,
+        tab: 'systems',
+        targetId: node.id,
+      });
+    }
+    const uiList = uiScreens ?? DEFAULT_UI_LABELS.map((s) => ({ ...s, gameId: activeGame }));
+    for (const screen of uiList) {
+      out.push({
+        id: `ui-${screen.gameId}-${screen.id}`,
+        label: screen.label,
+        sublabel: `Game UI · ${gameName(screen.gameId)}`,
+        keywords: 'ui hud screen menu',
+        group: 'Game UI',
+        game: screen.gameId,
+        tab: 'ui-hud',
+        targetId: screen.id,
+      });
+    }
+    for (const asset of dataset.galleryAssets) {
+      for (const anim of asset.linkedAnimations ?? []) {
+        out.push({
+          id: `anim-${asset.id}-${anim.id}`,
+          label: anim.label,
+          sublabel: `Animation · ${asset.name} · ${gameName(asset.gameId)}`,
+          keywords: `animation mocap clip ${anim.clipName ?? ''}`,
+          group: 'Animations',
+          game: asset.gameId,
+          tab: 'anim-mocap',
+          targetId: anim.id,
+        });
+      }
+    }
     return out;
-  }, [dataset, darkMode, onToggleDarkMode, onToggleQueue, onOpenWelcome]);
+  }, [
+    dataset,
+    darkMode,
+    activeGame,
+    storyNodes,
+    uiScreens,
+    onToggleDarkMode,
+    onToggleQueue,
+    onOpenWelcome,
+    onToggleBibleDrawer,
+    onToggleMute,
+    onOpenShortcuts,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -177,8 +322,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       (i) => showAllGames || !i.game || i.game === activeGame
     );
     if (!q) {
-      // Show Go to + Actions + top active-game items
-      return gameScoped.slice(0, 14);
+      const recents: PaletteItem[] = [];
+      for (const rid of recentIds) {
+        const found = gameScoped.find((i) => i.id === rid);
+        if (found) {
+          recents.push({
+            ...found,
+            id: `recent-${found.id}`,
+            group: 'Recent',
+            iconGroup: found.group,
+            iconId: found.id,
+          });
+        }
+      }
+      return [...recents, ...gameScoped.slice(0, 16)];
     }
     return gameScoped
       .filter(
@@ -188,14 +345,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           i.group.toLowerCase().includes(q) ||
           (i.keywords && i.keywords.toLowerCase().includes(q))
       )
-      .slice(0, 16);
-  }, [items, query, activeGame, showAllGames]);
+      .slice(0, 24);
+  }, [items, query, activeGame, showAllGames, recentIds]);
 
   useEffect(() => {
     setSelectedIndex(0);
   }, [query, showAllGames]);
 
   const executeItem = (item: PaletteItem) => {
+    const baseId = item.iconId ?? item.id;
+    const nextRecent = [baseId, ...recentIds.filter((r) => r !== baseId)].slice(0, RECENT_MAX);
+    setRecentIds(nextRecent);
+    writeRecentIds(nextRecent);
     if (item.action) {
       item.action();
     } else if (item.tab) {
@@ -237,9 +398,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   if (!open) return null;
 
   const renderIcon = (item: PaletteItem) => {
-    if (item.group === 'Actions') {
-      if (item.id === 'act-theme') return darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />;
-      if (item.id === 'act-queue') return <ListChecks className="w-3.5 h-3.5 text-rose-500" />;
+    if (item.group === 'Recent' && !item.iconGroup) {
+      return <Clock className="w-3.5 h-3.5 text-slate-500" />;
+    }
+    const grp = item.iconGroup ?? item.group;
+    const iid = item.iconId ?? item.id;
+    if (grp === 'Actions') {
+      if (iid === 'act-theme') return darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />;
+      if (iid === 'act-queue') return <ListChecks className="w-3.5 h-3.5 text-rose-500" />;
+      if (iid === 'act-bible-drawer') return <BookOpen className="w-3.5 h-3.5 text-[#d93870]" />;
+      if (iid === 'act-mute') return <Volume2 className="w-3.5 h-3.5 text-violet-500" />;
+      if (iid === 'act-shortcuts') return <Keyboard className="w-3.5 h-3.5 text-sky-500" />;
       return <Sparkles className="w-3.5 h-3.5 text-emerald-500" />;
     }
     if (item.tab === 'bible') return <BookOpen className="w-3.5 h-3.5 text-[#d93870]" />;
@@ -290,13 +459,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <button
             type="button"
             onClick={() => setShowAllGames((v) => !v)}
-            className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium whitespace-nowrap cursor-pointer ${
+            className={`px-2 py-0.5 rounded-md border text-[11.5px] font-medium whitespace-nowrap cursor-pointer ${
               darkMode
                 ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
             }`}
           >
-            {showAllGames ? 'All games' : activeGame === 'last-lantern' ? 'Last Lantern' : 'Space Hoops'}
+            {showAllGames ? 'All games' : gameName(activeGame)}
           </button>
           <button
             type="button"
@@ -325,7 +494,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <React.Fragment key={item.id}>
                   {showGroupHeader && (
                     <div
-                      className={`px-3 pt-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      className={`px-3 pt-2 pb-0.5 text-[11px] font-bold uppercase tracking-wider ${
                         darkMode ? 'text-slate-400' : 'text-slate-400'
                       }`}
                     >
@@ -358,8 +527,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         {renderIcon(item)}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[12.5px] font-semibold truncate">{item.label}</div>
-                        <div className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                        <div className="text-[13px] font-semibold truncate">{item.label}</div>
+                        <div className={`text-[12px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                           {item.sublabel}
                         </div>
                       </div>
@@ -381,7 +550,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         <div
-          className={`px-4 py-2 border-t flex items-center justify-between text-[10.5px] ${
+          className={`px-4 py-2 border-t flex items-center justify-between text-[12px] ${
             darkMode
               ? 'border-slate-800 bg-slate-950/60 text-slate-400'
               : 'border-slate-100 bg-slate-50 text-slate-500'
