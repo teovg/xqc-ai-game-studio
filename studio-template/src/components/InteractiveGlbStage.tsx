@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { RotateCw, Grid3X3, Loader2 } from 'lucide-react';
+import { RotateCw, RotateCcw, Grid3X3, Loader2 } from 'lucide-react';
 
 export interface InteractiveGlbStageProps {
   glbPath: string;
@@ -46,6 +46,8 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
     cameraPreset ? cameraPreset === 'orbit' : true
   );
   const [wireframe, setWireframe] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const initialFramingCamRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
 
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -138,6 +140,30 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
     setAutoRotate(cameraPreset === 'orbit');
     applyCameraPreset(cameraPreset, false);
   }, [cameraPreset]);
+
+  const resetCamera = () => {
+    const initial = initialFramingCamRef.current;
+    if (!initial || !cameraRef.current || !controlsRef.current) return;
+    cameraGoalRef.current.pos.copy(initial.pos);
+    cameraGoalRef.current.target.copy(initial.target);
+    cameraGoalRef.current.active = true;
+  };
+  const resetCameraRef = useRef(resetCamera);
+  resetCameraRef.current = resetCamera;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t) {
+        const tag = t.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+      }
+      resetCameraRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (controlsRef.current) {
@@ -246,7 +272,7 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
     controls.dampingFactor = 0.08;
     controls.autoRotate = autoRotate;
     controls.autoRotateSpeed = 1.15;
-    controls.enablePan = false;
+    controls.enablePan = true;
     controls.addEventListener('start', () => {
       cameraGoalRef.current.active = false;
     });
@@ -338,6 +364,11 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
           controls.target.set(sphere.center.x, sphere.center.y, sphere.center.z);
           controls.update();
         }
+
+        initialFramingCamRef.current = {
+          pos: camera.position.clone(),
+          target: controls.target.clone(),
+        };
 
         renderer.render(scene, camera);
         setLoading(false);
@@ -450,6 +481,7 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
       modelRef.current = null;
       motionGroupRef.current = null;
       framingRef.current = null;
+      initialFramingCamRef.current = null;
       origMats.clear();
       if (loadedRoot) {
         loadedRoot.traverse((obj) => {
@@ -470,13 +502,17 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
       renderer.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [glbPath]);
+  }, [glbPath, retryNonce]);
 
   return (
     <div
       className={`relative w-full h-full studio-3d-backdrop rounded-xl border overflow-hidden select-none ${
         darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-200/90'
       }`}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        resetCamera();
+      }}
     >
       <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
@@ -501,6 +537,20 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
 
           {/* Top-right compact viewport controls */}
           <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={resetCamera}
+              title="Reset view (R)"
+              aria-label="Reset view (R)"
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                darkMode
+                  ? 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-white'
+                  : 'bg-white/90 border-slate-200 text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset view (R)</span>
+            </button>
             <button
               type="button"
               onClick={() => setAutoRotate((v) => !v)}
@@ -554,11 +604,22 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
 
       {error && (
         <div
-          className={`absolute inset-0 flex items-center justify-center text-[12px] text-rose-500 font-medium ${
+          className={`absolute inset-0 flex flex-col gap-2.5 items-center justify-center text-[12px] text-rose-500 font-medium ${
             darkMode ? 'bg-slate-950/80' : 'bg-slate-50/80'
           }`}
         >
-          {error}
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setRetryNonce((n) => n + 1)}
+            className={`px-3 py-1 rounded-md border text-[12px] font-semibold transition-colors cursor-pointer ${
+              darkMode
+                ? 'bg-slate-900 border-slate-600 text-slate-100 hover:bg-slate-800'
+                : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            Retry
+          </button>
         </div>
       )}
     </div>

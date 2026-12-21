@@ -36,6 +36,7 @@ interface FloatingPromptBoxProps {
   variant?: 'docked' | 'floating';
   darkMode?: boolean;
   justQueuedMsg?: string | null;
+  onSubmit?: () => void;
 }
 
 export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
@@ -57,6 +58,7 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
   variant = 'docked',
   darkMode = false,
   justQueuedMsg,
+  onSubmit,
 }) => {
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -206,6 +208,7 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
               darkMode={darkMode}
               onDropFiles={handleDropIntoInline}
               minHeightClass="min-h-[116px]"
+              onSubmit={onSubmit}
             />
           ) : (
             <div
@@ -239,6 +242,31 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
                   }
                 }}
                 rows={4}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    if (hasContent) {
+                      if (onSubmit) onSubmit();
+                      else onAddToQueue();
+                    }
+                  }
+                }}
+                onPaste={(e) => {
+                  const cd = e.clipboardData;
+                  if (!cd) return;
+                  let files: File[] = Array.from(cd.files ?? []);
+                  if (files.length === 0) {
+                    files = Array.from(cd.items ?? [])
+                      .filter((it) => it.kind === 'file')
+                      .map((it) => it.getAsFile())
+                      .filter((f): f is File => f !== null);
+                  }
+                  if (files.length === 0) return;
+                  e.preventDefault();
+                  const dt = new DataTransfer();
+                  files.forEach((f) => dt.items.add(f));
+                  handleFallbackFiles(dt.files);
+                }}
                 placeholder="Describe what to change in plain English — drop images, videos, GIFs, or files directly here..."
                 className={`w-full max-h-[200px] overflow-y-auto bg-transparent text-[13px] leading-[1.6] outline-none resize-y ${
                   darkMode
@@ -314,7 +342,9 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
               >
                 <span className="inline-flex items-center gap-1">
                   <Paperclip className="w-3 h-3" />
-                  <span>Drop images, videos, GIFs, or files here</span>
+                  <span>Drop files here</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Ctrl+Enter to add</span>
                 </span>
                 <button
                   type="button"

@@ -13,6 +13,7 @@ interface InlineMediaPromptProps {
   onDropFiles?: (files: FileList) => void;
   minHeightClass?: string;
   maxHeightClass?: string;
+  onSubmit?: () => void;
 }
 
 /**
@@ -33,6 +34,7 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
   onDropFiles,
   minHeightClass = 'min-h-[120px]',
   maxHeightClass = 'max-h-[210px]',
+  onSubmit,
 }) => {
   const [dragOver, setDragOver] = useState(false);
   const [tailText, setTailText] = useState('');
@@ -200,9 +202,18 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
-    if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    let files: File[] = Array.from(cd.files ?? []);
+    if (files.length === 0) {
+      files = Array.from(cd.items ?? [])
+        .filter((it) => it.kind === 'file')
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => f !== null);
+    }
+    if (files.length > 0) {
       e.preventDefault();
-      readAndInsertFiles(e.clipboardData.files);
+      readAndInsertFiles(files);
     }
   };
 
@@ -241,6 +252,12 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
       onPaste={handlePaste}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          onSubmit?.();
+        }
+      }}
       className={`rounded-lg border px-3 py-2.5 text-[13px] transition-colors flex flex-col relative ${wellCls} ${
         dragOver ? 'ring-2 ring-indigo-500/40 border-indigo-500' : ''
       }`}
