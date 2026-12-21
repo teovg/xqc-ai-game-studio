@@ -162,8 +162,10 @@ Inspect rendered screenshots (`@playwright/mcp` for Studio/Web; engine captures 
 ## Part B — In-Game UI, HUDs, Menus & Playtest Menu (`\`)
 
 Keep game UI distinct from Studio dashboard chrome:
-1. **Research-first & Dual Spec:**
+1. **Research-First & Target-Screenshot HUD Reverse-Engineering (Anti-AI-UI-Slop):**
+   - Never let a coding model invent an in-game HUD from text alone (produces instantly recognizable AI UI slop).
    - Study genre + locked Art Style games on `gameuidatabase.com` and `interfaceingame.com` (palette, diegetic vs. edge, type, icons, readability).
+   - Capture a real gameplay frame → paint **3–4 contrasting HUD concepts directly over that screenshot** (prefer **Nano Banana 3**, built-in image gen fallback) → let the streamer pick on **Canvas** or **Game UI** → **reverse-engineer the winner 1:1 into real, dynamic engine UI** (never a static image overlay) → verify **3 live states** (e.g., `ready` / `hit` / `recovered`, plus rotatable 3D item inspection in inventories where fitting).
    - Input glyphs: **PromptFont (SIL OFL)** / **Xelu (CC0)**.
    - Optional animation: **`GSAP`** (Web game HUDs only—not Part A Studio builders) or **`Rive`** *(Free adds watermark unless paid)*.
    - Larger games (*`bmad-module-game-dev-studio`*): split **`DESIGN.md`** (identity, palette, type, icons) and **`EXPERIENCE.md`** (HUD behavior, inputs, remapping, onboarding, player journeys).

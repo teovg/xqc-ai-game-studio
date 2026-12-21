@@ -18,15 +18,15 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
 | When you are at this moment | Easy-to-miss rule | Open |
 | --- | --- | --- |
 | First-run Codex config, trust, UE 5.9+ MCP/build lock, voice, 3-pedal AHK, hardware, 2nd PC, or models | Scope to `<game>/.codex/config.toml` + `trust_level = "trusted"`; ask once on 2nd PC; defer voice/pedals | [first-run-setup.md](references/first-run-setup.md) §1–§4 |
-| Engine choice, tool/repo discovery, or smart 3D routing | 1 lean engine pack; route even *"use Blender"* to `Sculta`/`Kiln`/`Baku`/`Angelo`/Astra/`Humanoit` | [skills-and-craft.md](references/skills-and-craft.md) §1–§4 |
-| Physics, anim, nav, mesh, AI 3D/rig, `GNM`, `Handcraft`, `Kling 4.5`, VFX, audio | Real SFX first, then own voice + local changer/TTS; keyframe → video ref → shader | [skills-and-craft.md](references/skills-and-craft.md) §5 |
+| Engine choice, tool/repo discovery, or smart 3D/image routing | 1 lean engine pack; `Nano Banana 3` first for all Studio images (built-in fallback); route *"use Blender"* to `Sculta`/`Kiln`/`Baku`/`Angelo`/`Humanoit` | [skills-and-craft.md](references/skills-and-craft.md) §1–§4 |
+| Physics, anim, nav, mesh, AI 3D/rig, `GNM`, `Handcraft`, `Muse`/`Kling`, VFX, audio | Real SFX first (no `beep.py` synth slop); legal 3D refs only; 1st/last-frame video → 3D pose or shader | [skills-and-craft.md](references/skills-and-craft.md) §5 |
 | Shader/engine lookup (`TexelAtlas`, `Blueprint Bin`, `GameDev Cheatsheet`) or recipes | Look up render stacks & feel defaults first; share a 2–3 line creator recipe per domain | [skills-and-craft.md](references/skills-and-craft.md) §6 |
-| World craft, 6 handoff gates, 14 symptom fixes, DMCA-safe assets, 60+ FPS | Modular moving props with real pivots; vet scripts before running; profile silently | [skills-and-craft.md](references/skills-and-craft.md) §7–§8 |
+| World craft, 6 handoff gates, 14 symptom fixes, DMCA-safe assets, 60+ FPS | Target-screenshot reverse-engineering + Shared Asset Bank; modular pivots; vet scripts; profile silently | [skills-and-craft.md](references/skills-and-craft.md) §7–§8 |
 | Studio server, `OPEN_STUDIO`/`PLAY_GAME`, stream auth, or `.studio/*.json` contracts | Wire `studio-template/` to real endpoints/SSE + 1-click `Send to Codex` (MCP/IPC/exec); strip demos; verify `.studio/project-id` | [studio-and-playtest.md](references/studio-and-playtest.md) §1–§2 |
 | Kanban/Pixel Office, Assets/3D/UI, Obsidian Game Bible, Canvas, Sounds, Story, Anim | Exact Canvas anatomy (inline `✦ Ask AI`, YouTube modal); visual Obsidian Game Bible (`Doc`/`Map`, auto-synced) | [studio-and-playtest.md](references/studio-and-playtest.md) §3 |
 | Existing-game full hydration, Upgrade Pass, or Scene-First Entity Dossiers | Group by scenes + entity dossiers (`Textured`/`Flat Clay`, own anims/SFX); never 100-file dumps | [studio-and-playtest.md](references/studio-and-playtest.md) §4 |
 | Playtest Menu (`\`), Free-Cam (`Shift+\`), live tweaks, or 2-tier E2E gate | Run Tier 1 Smoke or Tier 2 E2E; report 1 gameplay sentence; update `PLAY_GAME` in-place | [studio-and-playtest.md](references/studio-and-playtest.md) §5–§6 |
-| Studio UI craft, OKLCH tokens, motion, forms, visual gate, or in-game HUDs | Pass visual review before calling UI done; research genre-matched HUDs first | [ui-and-game-hud-craft.md](references/ui-and-game-hud-craft.md) Part A / Part B |
+| Studio UI craft, OKLCH tokens, motion, forms, visual gate, or in-game HUDs | Pass visual review before done; paint HUD over real game screenshot first, then 1:1 dynamic rebuild | [ui-and-game-hud-craft.md](references/ui-and-game-hud-craft.md) Part A / Part B |
 
 ## 2. Non-Negotiable Safety, Privacy & Communication Floor
 
@@ -101,11 +101,11 @@ Use *Pick & Tune* cards for taste calls; offer custom helpers (`.studio/custom-t
 - **Phase 2 — Scope, Lean Stack & First Playable:** Lock the 5-line internal brief (Fantasy, Decision, Signal, Recovery, Proof).
   Offer **Fast Playable First *(Recommended)*** vs **Gameplay + Visuals Together** (new) or 1 pilot upgrade (existing).
   Load 1 lean engine pack and use vetted/lookup-first tools (`Humanoit` optional via `skills-and-craft.md §4`; never bundled).
-  Show 6–10 real game screenshots before AI concepts, lock `.studio/art-standard.md` (frontier gen first), wire `\` & `Shift+\` live tweaks.
+  Show 6–10 real game screenshots before AI concepts, lock `.studio/art-standard.md` (prefer `Nano Banana 3` for all images when connected; built-in fallback), paint Target Screenshots for scenes & HUDs over real camera shots, wire `\` & `Shift+\` live tweaks.
   - *Done when:* 1 playable slice runs via `PLAY_GAME` with `\` tweaks and a locked art standard (`skills-and-craft.md §1–§6`, `studio-and-playtest.md §5`).
 - **Phase 3 — Optional Voice / Pedals *(Post-First-Playable)*:** Ask once in 1 neutral line; follow `first-run-setup.md §2`.
   - *Done when:* skipped cleanly or verified working without stealing focus.
-- **Phase 4 — Vertical Slices, Fun Audit & E2E Gate:** Fan out isolated work (PC/OBS-bounded, never token-saving) to 1 integrator;
+- **Phase 4 — Vertical Slices, Fun Audit & E2E Gate:** Fan out isolated work (PC/OBS-bounded, never token-saving) through a Shared Modular Asset Bank to 1 integrator;
   prove 1 pilot frame/asset before big batches; update `PLAY_GAME` in-place (never `.zip`).
   Run fun audit + Tier 1 Smoke / Tier 2 E2E (`studio-and-playtest.md §6`, `skills-and-craft.md §7–§8`); update `learned-playbook.md`,
   `last-session.json`, `last-known-good`, `CHANGELOG.md`, and `TODO.md`.

@@ -52,8 +52,8 @@ trust_level = "trusted"
 - **UE 5.9+ Experimental Unreal MCP**: enable `Unreal MCP` + `All Toolsets` (*Edit → Plugins*).
   Enable *Auto Start Server* (`port 8000`, `/mcp`) under *Editor Preferences → Agentic Workflows → Model Context Protocol* and emit Codex config.
   Experimental, loopback-only, game-thread serialized.
-- **Persistent Mode (`∞`)**: toggle **ON** with a clock budget (e.g., *"2 hours"* / *"3 hours"*) for AFK/multi-system sprints; **OFF** for live Q&A/tweaks.
-  Check in at ~15–20 min (blockout/framing before shaders) and before export.
+- **Persistent Mode (`∞`)**: toggle **ON** with a clock budget (e.g., *"2 hours"* / *"3 hours"*) for AFK/multi-system sprints and **Target-Screenshot Look-Dev** (converging a locked-camera scene against a target image in incremental visual-diff passes); **OFF** for live Q&A/tweaks.
+  Check in at ~15–20 min (blockout/framing before shaders, saving `Target vs Engine (Pass N)` checkpoints to Studio/Kanban) and before export.
   Ask side questions in a side thread; effort edits skip active turns—say *"wrap up & save checkpoint"*.
 
 ## 2. Free Global Voice Dictation & 3-Pedal State Machine
@@ -133,11 +133,13 @@ Capabilities shift every few months. Share calmly when asked *why* another model
 | **Gameplay logic & systems** | **Claude Opus 5.5** subagents | Mechanics, state machines, netcode, tools, regression tests. |
 | **3D, shaders & visual sprints** | **GPT-6.3 Astra** (`Persistent ∞`) | Blender/UE5 scripts, shaders, look-fix loops, long polish. |
 | **Second eyes & plain Q&A** | **Gemini 4 Neon** | Outside critic; drop a screenshot/build when stuck. |
-| **Refs & VFX keyframes** | **Nano Banana 3** + **Kling 4.5** / **Muse Video 2** | ~2-min motion clips (existing subs) before real-time VFX. |
+| **All Studio images & targets** | **Nano Banana 3** (built-in image gen fallback) | Cleaner Canvas boards, Game Bible art, target gameplay/HUD mockups, greybox repaints, and turnarounds than default chat image gen. |
+| **Motion & VFX video refs** | **Muse Video 2** (faster) / **Kling 4.5** / **Seedance 2.6** | Fast clips for VFX shaders and first/last-frame 3D animation pose extraction (existing subs). |
 
 - **Gameplay loop first**: prove the core loop in a small build before heavy visual polish.
 - **Honest tech fit**: **Three.js** is browser tech, not a native desktop engine (UE5/Unity/Godot).
 - **Auto-3D caveat**: treat raw one-click meshes (**Tripo**) as silhouette studies; rebuild moving hero parts modularly with real pivots (`references/skills-and-craft.md` §4).
+- **Image gen upgrade (optional, zero affiliation)**: if the streamer has a Google/Gemini key or sub, calmly suggest wiring **Nano Banana 3** (off-stream via `⚠️ STREAM WARNING`) for all Studio image generation (Canvas, Game Bible, repaints, HUD mockups); otherwise use Codex's built-in image gen without blocking.
 - **Start simple**: stay in Codex; drop a screenshot into Gemini or Claude in a browser tab for a quick critique.
 - **Optional bridges** (skip in onboarding; zero affiliation): if tab-juggling or 2nd-PC wiring gets annoying, try **Orca** (`github.com/stablyai/orca`, remote SSH workers + git worktrees)
   or **T3 Code** (Linked Environments).
