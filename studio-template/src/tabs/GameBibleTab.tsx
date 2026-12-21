@@ -1,20 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   Bold,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Columns2,
+  Copy,
   FileText,
   Heading2,
+  HelpCircle,
   ImagePlus,
   Italic,
   Link2,
   List,
   ListTree,
+  Lock,
   Maximize2,
+  MessageSquarePlus,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,6 +31,9 @@ import {
   Pencil,
   Plus,
   Quote,
+  RefreshCw,
+  RotateCcw,
+  Search,
   Send,
   Sparkles,
   Table2,
@@ -31,10 +41,14 @@ import {
   Volume2,
   VolumeX,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
+  BibleToStorySyncEntry,
   GameId,
   InlinePromptSegment,
+  ReviewQueueAction,
   StudioSimulationDataset,
   SyncedStoryNodeEntry,
 } from '../types/studio';
@@ -42,6 +56,12 @@ import type { StudioTab } from '../components/TopBar';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
 import { openMediaLightbox } from '../components/MediaLightbox';
+import {
+  StudioContextMenu,
+  useContextMenu,
+  type ContextMenuItem,
+} from '../components/StudioContextMenu';
+import { useGlobalPaste } from '../hooks/useGlobalPaste';
 
 export interface GameBibleTabProps {
   dataset: StudioSimulationDataset;
@@ -56,13 +76,33 @@ export interface GameBibleTabProps {
     tab: 'bible';
     note: string;
     attachments: { name: string; previewUrl?: string }[];
-    action: 'note' | 'revert';
+    action: ReviewQueueAction;
   }) => void;
   dockedMode?: boolean;
   onExpandFullPage?: () => void;
   onCloseDocked?: () => void;
   highlightSectionId?: string | null;
   syncedStoryNodes?: SyncedStoryNodeEntry[];
+  onSyncBibleToStory?: (entry: BibleToStorySyncEntry) => void;
+  onJumpToStoryNode?: (nodeId: string) => void;
+}
+
+type DocStatus = 'Draft' | 'Review' | 'Locked';
+
+interface BibleDocProperties {
+  status: DocStatus;
+  owner: string;
+  version: string;
+  lastUpdated: string;
+}
+
+type CalloutKind = 'locked-rule' | 'open-question' | 'risk';
+
+interface BibleCallout {
+  id: string;
+  kind: CalloutKind;
+  title: string;
+  text: string;
 }
 
 interface BibleBullet {
@@ -112,6 +152,7 @@ interface BibleDoc {
   slug: string;
   title: string;
   fileName: string;
+  properties: BibleDocProperties;
   sections: BibleSection[];
 }
 
@@ -122,11 +163,41 @@ interface BibleSection {
   linkedNodeId: string;
   showCanvasLink?: boolean;
   summary: string;
+  callouts?: BibleCallout[];
   bullets?: BibleBullet[];
   table?: BibleTable;
   figure?: BibleFigure;
   insertedMedia?: BibleInsertedMedia[];
   audio?: BibleAudio;
+}
+
+type BibleContextTarget =
+  | { kind: 'doc'; docId: string }
+  | { kind: 'section'; docId: string; sectionId: string }
+  | { kind: 'graph-node'; docId: string };
+
+interface LinkPreviewState {
+  docId: string;
+  x: number;
+  y: number;
+}
+
+interface SlashMenuState {
+  query: string;
+  sectionId: string;
+  top: number;
+  left: number;
+  activeEl: HTMLElement | null;
+}
+
+interface VaultSearchResult {
+  id: string;
+  docId: string;
+  docTitle: string;
+  sectionId: string;
+  sectionTitle: string;
+  matchSource: string;
+  snippet: string;
 }
 
 interface PendingAttachment {
@@ -210,6 +281,81 @@ function sanitizeInlineHtml(raw: string): string {
   return out.innerHTML;
 }
 
+function stripHtmlAndWiki(raw: string): string {
+  return raw
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b || a)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function applyInlineFormatToSelection(
+  tagName: 'strong' | 'em' | 'h3',
+  container: HTMLElement | null
+): boolean {
+  if (typeof window === 'undefined' || !container) return false;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return false;
+  const range = sel.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer)) return false;
+
+  const anchorEl =
+    range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.commonAncestorContainer as HTMLElement)
+      : range.commonAncestorContainer.parentElement;
+  const editableHost = anchorEl?.closest('[contenteditable="true"]') as HTMLElement | null;
+  if (!editableHost) return false;
+
+  if (range.collapsed) {
+    if (tagName === 'h3') {
+      const heading = document.createElement('h3');
+      heading.className = 'text-[15px] font-semibold mt-1 mb-0.5';
+      heading.textContent = 'Sub-heading';
+      range.insertNode(heading);
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(heading);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+      editableHost.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+    return false;
+  }
+
+  // Toggle off if selection is already inside the exact same tag
+  const existingTag = anchorEl?.closest(tagName);
+  if (existingTag && editableHost.contains(existingTag)) {
+    const parent = existingTag.parentNode;
+    if (parent) {
+      const frag = document.createDocumentFragment();
+      while (existingTag.firstChild) {
+        frag.appendChild(existingTag.firstChild);
+      }
+      parent.replaceChild(frag, existingTag);
+      editableHost.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+  }
+
+  const wrapper = document.createElement(tagName);
+  if (tagName === 'h3') {
+    wrapper.className = 'text-[15px] font-semibold mt-1 mb-0.5';
+  }
+  const contents = range.extractContents();
+  wrapper.appendChild(contents);
+  range.insertNode(wrapper);
+
+  const nextRange = document.createRange();
+  nextRange.selectNodeContents(wrapper);
+  sel.removeAllRanges();
+  sel.addRange(nextRange);
+  editableHost.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+
 function classifyFileKind(file: File): 'image' | 'video' | 'file' {
   if (file.type.startsWith('image/')) return 'image';
   if (file.type.startsWith('video/')) return 'video';
@@ -258,7 +404,7 @@ function buildLastLanternSections(dataset: StudioSimulationDataset): BibleSectio
         {
           id: 'b-pitch-2',
           lead: 'Firelight is vision:',
-          text: 'lit towers carve warm amber pockets out of cold moonlit shadow so incoming threats stay legible on 1080p streams.',
+          text: 'lit towers carve warm amber pockets out of cold moonlit shadow so incoming threats stay clear at a glance.',
         },
       ],
     },
@@ -501,10 +647,24 @@ function buildLastLanternVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'overview',
       title: 'Overview & Core Loop',
       fileName: 'overview.md',
+      properties: {
+        status: 'Locked',
+        owner: 'Creator',
+        version: 'v1.4',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...pitch,
           summary: `${pitch.summary} Visual tone is defined in [[World & Art Style]], defenders and waves in [[Cast & Enemies]], build options in [[Towers & Upgrades]], and the opening map in [[Level 1 & Audio]].`,
+          callouts: [
+            {
+              id: 'co-ll-pitch-1',
+              kind: 'locked-rule',
+              title: 'Locked Rule — Firelight Readability',
+              text: 'Every lit tower must carve a warm amber pool out of moonlit shadow so incoming waves stay clear without brightening the whole night map.',
+            },
+          ],
         },
       ],
     },
@@ -513,6 +673,12 @@ function buildLastLanternVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'world-art',
       title: 'World & Art Style',
       fileName: 'world-art.md',
+      properties: {
+        status: 'Locked',
+        owner: 'Art Lead',
+        version: 'v1.2',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...art,
@@ -525,6 +691,12 @@ function buildLastLanternVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'cast-enemies',
       title: 'Cast & Enemies',
       fileName: 'cast-enemies.md',
+      properties: {
+        status: 'Review',
+        owner: 'Character Team',
+        version: 'v1.1',
+        lastUpdated: 'Yesterday',
+      },
       sections: [
         {
           ...cast,
@@ -537,10 +709,24 @@ function buildLastLanternVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'towers-upgrades',
       title: 'Towers & Upgrades',
       fileName: 'towers-upgrades.md',
+      properties: {
+        status: 'Review',
+        owner: 'Systems',
+        version: 'v1.0',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...towers,
           summary: `${towers.summary} Placed along the road pads from [[Level 1 & Audio]] to stop [[Cast & Enemies]].`,
+          callouts: [
+            {
+              id: 'co-ll-towers-1',
+              kind: 'open-question',
+              title: 'Open Question — Tier III Upgrade Cost',
+              text: 'Should biome-unique Tier III towers unlock after Wave 4 or cost a shared ember relic?',
+            },
+          ],
         },
       ],
     },
@@ -549,10 +735,24 @@ function buildLastLanternVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'level1-audio',
       title: 'Level 1 & Audio',
       fileName: 'level1-audio.md',
+      properties: {
+        status: 'Draft',
+        owner: 'Level Design',
+        version: 'v0.9',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...level1,
           summary: `${level1.summary} Uses the lighting rules from [[World & Art Style]] for [[Cast & Enemies]] and [[Towers & Upgrades]].`,
+          callouts: [
+            {
+              id: 'co-ll-l1-1',
+              kind: 'risk',
+              title: 'Risk — Bridge Chokepoint Crowding',
+              text: 'If Snuffer swarms bunch up on the stone bridge, Storm Spire chain lightning may clear the entire wave too fast.',
+            },
+          ],
         },
       ],
     },
@@ -574,10 +774,24 @@ function buildSpaceHoopsVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'overview',
       title: 'Overview & Core Loop',
       fileName: 'overview.md',
+      properties: {
+        status: 'Locked',
+        owner: 'Creator',
+        version: 'v1.3',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...pitch,
           summary: `${pitch.summary} Set in [[Cargo Bay Arena]] featuring [[Playable Roster]] with timing rules in [[Shot Timing & Controls]].`,
+          callouts: [
+            {
+              id: 'co-sh-pitch-1',
+              kind: 'locked-rule',
+              title: 'Locked Rule — Green Release Ignition',
+              text: 'Hitting the green shot window always ignites the ball seams and guarantees a clean swish animation.',
+            },
+          ],
         },
       ],
     },
@@ -586,6 +800,12 @@ function buildSpaceHoopsVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'arena-look',
       title: 'Cargo Bay Arena',
       fileName: 'arena-look.md',
+      properties: {
+        status: 'Locked',
+        owner: 'Art Lead',
+        version: 'v1.1',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...look,
@@ -598,6 +818,12 @@ function buildSpaceHoopsVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'roster',
       title: 'Playable Roster',
       fileName: 'roster.md',
+      properties: {
+        status: 'Review',
+        owner: 'Character Team',
+        version: 'v1.0',
+        lastUpdated: 'Yesterday',
+      },
       sections: [
         {
           ...roster,
@@ -610,10 +836,24 @@ function buildSpaceHoopsVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'mechanics',
       title: 'Shot Timing & Controls',
       fileName: 'mechanics.md',
+      properties: {
+        status: 'Review',
+        owner: 'Gameplay',
+        version: 'v1.2',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...mechanics,
           summary: `${mechanics.summary} Core match flow lives in [[Overview & Core Loop]] for [[Playable Roster]].`,
+          callouts: [
+            {
+              id: 'co-sh-mech-1',
+              kind: 'open-question',
+              title: 'Open Question — Step-Back Stamina Cost',
+              text: 'Should chaining two step-backs narrow the green release bar to prevent spam?',
+            },
+          ],
         },
       ],
     },
@@ -622,6 +862,12 @@ function buildSpaceHoopsVault(dataset: StudioSimulationDataset): BibleDoc[] {
       slug: 'specs',
       title: 'Asset & Scale Specs',
       fileName: 'specs.md',
+      properties: {
+        status: 'Locked',
+        owner: 'Tech Art',
+        version: 'v1.0',
+        lastUpdated: 'Today',
+      },
       sections: [
         {
           ...specs,
@@ -639,8 +885,10 @@ function escapeWikiRegex(s: string): string {
 function renderWikiLinkedContent(
   safeHtml: string,
   docs: { id: string; slug: string; title: string }[],
-  onOpenDoc: (docId: string) => void,
-  darkMode: boolean
+  onOpenDoc: (docId: string, opts?: { split?: boolean }) => void,
+  darkMode: boolean,
+  onLinkHoverStart?: (docId: string, rect: DOMRect) => void,
+  onLinkHoverEnd?: () => void
 ): React.ReactNode {
   const parts = safeHtml.split(/(\[\[[^\]]+\]\])/g);
   if (parts.length === 1) {
@@ -675,11 +923,14 @@ function renderWikiLinkedContent(
         key={idx}
         type="button"
         onMouseUp={(e) => e.stopPropagation()}
+        onMouseEnter={(e) => onLinkHoverStart?.(targetDoc.id, e.currentTarget.getBoundingClientRect())}
+        onMouseLeave={() => onLinkHoverEnd?.()}
         onClick={(e) => {
           e.stopPropagation();
-          onOpenDoc(targetDoc.id);
+          onLinkHoverEnd?.();
+          onOpenDoc(targetDoc.id, { split: e.ctrlKey || e.metaKey });
         }}
-        title={`Open ${targetDoc.title} (${targetDoc.slug}.md)`}
+        title={`Open ${targetDoc.title} (${targetDoc.slug}.md) · Ctrl+Click for Split View`}
         className={`inline-flex items-center gap-1 mx-0.5 px-1.5 py-0 rounded-md text-[0.92em] font-medium align-baseline border transition-colors cursor-pointer ${
           darkMode
             ? 'bg-indigo-500/18 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/30 hover:text-white'
@@ -702,9 +953,12 @@ interface EditableRichTextProps {
   editClassName?: string;
   placeholder?: string;
   docs?: { id: string; slug: string; title: string }[];
-  onOpenDoc?: (docId: string) => void;
+  onOpenDoc?: (docId: string, opts?: { split?: boolean }) => void;
+  onLinkHoverStart?: (docId: string, rect: DOMRect) => void;
+  onLinkHoverEnd?: () => void;
   darkMode?: boolean;
   onFocusBlock?: () => void;
+  onSlashCheck?: (query: string | null, el: HTMLElement) => void;
   onCommit: (nextHtml: string) => void;
 }
 
@@ -718,8 +972,11 @@ const EditableRichText: React.FC<EditableRichTextProps> = ({
   placeholder,
   docs,
   onOpenDoc,
+  onLinkHoverStart,
+  onLinkHoverEnd,
   darkMode = false,
   onFocusBlock,
+  onSlashCheck,
   onCommit,
 }) => {
   const elRef = useRef<HTMLElement | null>(null);
@@ -740,7 +997,14 @@ const EditableRichText: React.FC<EditableRichTextProps> = ({
     if (docs && onOpenDoc && safeHtml.includes('[[')) {
       return (
         <Tag className={className}>
-          {renderWikiLinkedContent(safeHtml, docs, onOpenDoc, darkMode)}
+          {renderWikiLinkedContent(
+            safeHtml,
+            docs,
+            onOpenDoc,
+            darkMode,
+            onLinkHoverStart,
+            onLinkHoverEnd
+          )}
         </Tag>
       );
     }
@@ -751,6 +1015,17 @@ const EditableRichText: React.FC<EditableRichTextProps> = ({
       />
     );
   }
+
+  const detectSlashCommand = (el: HTMLElement) => {
+    if (!onSlashCheck) return;
+    const text = el.textContent || '';
+    const match = text.match(/(?:^|\s)\/([a-zA-Z]*)$/);
+    if (match) {
+      onSlashCheck(match[1], el);
+    } else {
+      onSlashCheck(null, el);
+    }
+  };
 
   const Tag = as;
   return (
@@ -767,6 +1042,7 @@ const EditableRichText: React.FC<EditableRichTextProps> = ({
       }}
       onInput={(e: React.FormEvent<HTMLElement>) => {
         onCommit(e.currentTarget.innerHTML);
+        detectSlashCommand(e.currentTarget);
       }}
       onBlur={(e: React.FocusEvent<HTMLElement>) => {
         focusedRef.current = false;
@@ -790,6 +1066,8 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
   onCloseDocked,
   highlightSectionId,
   syncedStoryNodes = [],
+  onSyncBibleToStory,
+  onJumpToStoryNode,
 }) => {
   const hideCanvasLink = currentTab === 'canvas';
 
@@ -805,8 +1083,72 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
   const [docHistory, setDocHistory] = useState<string[]>([]);
   const [creatingDoc, setCreatingDoc] = useState<boolean>(false);
   const [newDocTitle, setNewDocTitle] = useState<string>('');
+  const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+  const [renamingDocDraft, setRenamingDocDraft] = useState<string>('');
   const [linkPickerOpen, setLinkPickerOpen] = useState<boolean>(false);
   const [dockedIndexOpen, setDockedIndexOpen] = useState<boolean>(false);
+
+  // Split View (2 docs side-by-side in full-page mode)
+  const [splitDocId, setSplitDocId] = useState<string | null>(null);
+
+  // Global Full-Vault Search
+  const [vaultSearchQuery, setVaultSearchQuery] = useState<string>('');
+
+  // Collapsible Sections
+  const [collapsedSectionIds, setCollapsedSectionIds] = useState<Record<string, boolean>>({});
+
+  // 300ms Hover Preview card on [[WikiLinks]] & Backlinks
+  const [linkPreview, setLinkPreview] = useState<LinkPreviewState | null>(null);
+  const linkHoverTimerRef = useRef<number | null>(null);
+
+  // /slash Quick Command Menu while editing
+  const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
+  const [slashSelectedIdx, setSlashSelectedIdx] = useState<number>(0);
+
+  // Bidirectional Story Sync inline drafts & feedback
+  const [editingStoryNodeId, setEditingStoryNodeId] = useState<string | null>(null);
+  const [storySyncDrafts, setStorySyncDrafts] = useState<
+    Record<string, { title: string; summary: string; detailsText: string }>
+  >({});
+  const [pushedStoryNodeIds, setPushedStoryNodeIds] = useState<Record<string, boolean>>({});
+
+  // Interactive Concept Map state (drag nodes, Space+Drag pan, Ctrl+Wheel zoom, search/filter)
+  const [mapNodePositionsByGame, setMapNodePositionsByGame] = useState<
+    Record<GameId, Record<string, { x: number; y: number }>>
+  >({
+    'last-lantern': {},
+    'space-hoops': {},
+  });
+  const [mapPan, setMapPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [mapZoom, setMapZoom] = useState<number>(1);
+  const [mapSearchQuery, setMapSearchQuery] = useState<string>('');
+  const [spaceHeld, setSpaceHeld] = useState<boolean>(false);
+  const mapViewportRef = useRef<HTMLDivElement | null>(null);
+  const mapDragRef = useRef<
+    | {
+        mode: 'node';
+        docId: string;
+        startClientX: number;
+        startClientY: number;
+        origX: number;
+        origY: number;
+        moved: boolean;
+      }
+    | {
+        mode: 'pan';
+        startClientX: number;
+        startClientY: number;
+        origPanX: number;
+        origPanY: number;
+        moved: boolean;
+      }
+    | null
+  >(null);
+  const mapSuppressClickRef = useRef<boolean>(false);
+
+  // Context Menu & Copy Toast
+  const contextMenu = useContextMenu<BibleContextTarget>();
+  const [copyToast, setCopyToast] = useState<string | null>(null);
 
   // Collapsible AI Direction Chat (minimized by default in docked mode for max reading room!)
   const [dockedChatOpen, setDockedChatOpen] = useState<boolean>(false);
@@ -1043,6 +1385,12 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       slug,
       title: rawTitle,
       fileName: `${slug}.md`,
+      properties: {
+        status: 'Draft',
+        owner: 'Creator',
+        version: 'v0.1',
+        lastUpdated: 'Just now',
+      },
       sections: [
         {
           id: secId,
@@ -1086,6 +1434,14 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     setLinkPickerOpen(false);
     setViewMode('doc');
     setHoveredMapDocId(null);
+    setSplitDocId(null);
+    setVaultSearchQuery('');
+    setLinkPreview(null);
+    setSlashMenu(null);
+    setMapPan({ x: 0, y: 0 });
+    setMapZoom(1);
+    setMapSearchQuery('');
+    setEditingStoryNodeId(null);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
@@ -1343,6 +1699,10 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
           doc.id === activeDocId
             ? {
                 ...doc,
+                properties: {
+                  ...doc.properties,
+                  lastUpdated: 'Just now',
+                },
                 sections: doc.sections.map((sec) => (sec.id === sectionId ? updater(sec) : sec)),
               }
             : doc
@@ -1353,79 +1713,679 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     [activeGame, activeDocId, markSectionEdited]
   );
 
-  // WYSIWYG toolbar actions (zero raw Markdown syntax!)
+  // WYSIWYG toolbar actions (safe Selection/Range formatting helpers)
   const targetEditSectionId = focusedSectionId || activeSectionId || sections[0]?.id;
 
   const handleToolbarCommand = (cmd: 'bold' | 'italic' | 'heading') => {
-    if (cmd === 'bold') {
-      document.execCommand('bold');
-    } else if (cmd === 'italic') {
-      document.execCommand('italic');
-    } else if (cmd === 'heading') {
-      document.execCommand('formatBlock', false, 'h3');
+    const tag = cmd === 'bold' ? 'strong' : cmd === 'italic' ? 'em' : 'h3';
+    const applied = applyInlineFormatToSelection(tag, docArticleRef.current);
+    if (!applied && cmd === 'heading' && targetEditSectionId) {
+      updateSection(targetEditSectionId, (sec) => ({
+        ...sec,
+        summary: `${sec.summary}<h3>Sub-heading</h3>`,
+      }));
+      return;
     }
-    if (targetEditSectionId) {
+    if (applied && targetEditSectionId) {
       markSectionEdited(targetEditSectionId);
     }
   };
 
-  const handleAddBulletToSection = (sectionId: string) => {
-    const newId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    updateSection(sectionId, (sec) => ({
-      ...sec,
-      bullets: [
-        ...(sec.bullets || []),
-        {
-          id: newId,
-          lead: 'New design rule:',
-          text: 'Describe gameplay feel, pacing, or visual rule here...',
-        },
-      ],
-    }));
-  };
+  // Global paste (Ctrl+V) in edit mode attaches pasted images cleanly into the active section
+  useGlobalPaste(
+    (files) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0 || !targetEditSectionId) return;
+      const added: BibleInsertedMedia[] = imageFiles.map((file, idx) => ({
+        id: `media-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        name: file.name || `pasted-image-${idx + 1}.png`,
+        size: formatFileSize(file.size),
+        previewUrl: createTrackedObjectUrl(file),
+        kind: 'image',
+      }));
+      updateSection(targetEditSectionId, (sec) => ({
+        ...sec,
+        insertedMedia: [...(sec.insertedMedia || []), ...added],
+      }));
+    },
+    { enabled: isEditing, allowWhenEditable: true }
+  );
 
-  const handleAddTableRowToSection = (sectionId: string) => {
-    const newRowId = `row-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    updateSection(sectionId, (sec) => {
-      if (sec.table) {
-        const colCount = sec.table.headers.length;
-        const defaultCells = sec.table.headers.map((h, idx) => {
-          if (idx === colCount - 1 && sec.table?.rows[0]?.statusColumnIndex === idx) {
-            return 'In progress';
-          }
-          return idx === 0 ? 'New item' : `Set ${h.toLowerCase()}`;
+  // 300ms Hover Preview handlers for [[WikiLinks]] & Backlinks
+  const handleLinkHoverStart = useCallback((docId: string, rect: DOMRect) => {
+    if (linkHoverTimerRef.current !== null) {
+      window.clearTimeout(linkHoverTimerRef.current);
+      linkHoverTimerRef.current = null;
+    }
+    linkHoverTimerRef.current = window.setTimeout(() => {
+      const cardW = 304;
+      const cardH = 180;
+      const x = Math.max(12, Math.min(window.innerWidth - cardW - 12, rect.left));
+      const y =
+        rect.bottom + cardH + 16 <= window.innerHeight
+          ? rect.bottom + 8
+          : Math.max(12, rect.top - cardH - 8);
+      setLinkPreview({ docId, x, y });
+    }, 300);
+  }, []);
+
+  const handleLinkHoverEnd = useCallback(() => {
+    if (linkHoverTimerRef.current !== null) {
+      window.clearTimeout(linkHoverTimerRef.current);
+      linkHoverTimerRef.current = null;
+    }
+    setLinkPreview(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (linkHoverTimerRef.current !== null) {
+        window.clearTimeout(linkHoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Open doc normally or in Split View on Ctrl+Click / Cmd+Click (full-page mode)
+  const handleOpenDocOrSplit = useCallback(
+    (docId: string, opts?: { split?: boolean }) => {
+      if (opts?.split && !dockedMode) {
+        setSplitDocId(docId);
+        setViewMode('doc');
+        return;
+      }
+      handleOpenDoc(docId);
+    },
+    [dockedMode, handleOpenDoc]
+  );
+
+  // Spacebar tracking for Space+Drag pan in Concept Map view
+  useEffect(() => {
+    if (viewMode !== 'map') {
+      setSpaceHeld(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setSpaceHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceHeld(false);
+    };
+    const onBlur = () => setSpaceHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [viewMode]);
+
+  // Global Full-Vault Search across titles, summaries, bullets, tables, and synced story nodes
+  const vaultSearchResults = useMemo<VaultSearchResult[]>(() => {
+    const rawQ = vaultSearchQuery.trim().toLowerCase();
+    if (!rawQ) return [];
+    const results: VaultSearchResult[] = [];
+    const makeSnippet = (text: string) => {
+      const clean = stripHtmlAndWiki(text);
+      const idx = clean.toLowerCase().indexOf(rawQ);
+      if (idx === -1) return clean.slice(0, 96);
+      const start = Math.max(0, idx - 28);
+      const end = Math.min(clean.length, idx + rawQ.length + 52);
+      return `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
+    };
+
+    for (const doc of vaultDocs) {
+      if (doc.title.toLowerCase().includes(rawQ) || doc.fileName.toLowerCase().includes(rawQ)) {
+        const firstSec = doc.sections[0];
+        results.push({
+          id: `sr-doc-${doc.id}`,
+          docId: doc.id,
+          docTitle: doc.title,
+          sectionId: firstSec?.id || '',
+          sectionTitle: firstSec?.title || doc.title,
+          matchSource: 'Document',
+          snippet: makeSnippet(firstSec?.summary || doc.fileName),
         });
+      }
+      for (const sec of doc.sections) {
+        if (sec.title.toLowerCase().includes(rawQ)) {
+          results.push({
+            id: `sr-sec-${sec.id}`,
+            docId: doc.id,
+            docTitle: doc.title,
+            sectionId: sec.id,
+            sectionTitle: sec.title,
+            matchSource: 'Section',
+            snippet: makeSnippet(sec.summary),
+          });
+        } else if (stripHtmlAndWiki(sec.summary).toLowerCase().includes(rawQ)) {
+          results.push({
+            id: `sr-sum-${sec.id}`,
+            docId: doc.id,
+            docTitle: doc.title,
+            sectionId: sec.id,
+            sectionTitle: sec.title,
+            matchSource: 'Summary',
+            snippet: makeSnippet(sec.summary),
+          });
+        }
+        for (const co of sec.callouts || []) {
+          const combined = `${co.title} ${co.text}`;
+          if (combined.toLowerCase().includes(rawQ)) {
+            results.push({
+              id: `sr-co-${co.id}`,
+              docId: doc.id,
+              docTitle: doc.title,
+              sectionId: sec.id,
+              sectionTitle: sec.title,
+              matchSource: 'Callout',
+              snippet: makeSnippet(combined),
+            });
+          }
+        }
+        for (const b of sec.bullets || []) {
+          const combined = `${b.lead || ''} ${b.text}`;
+          if (stripHtmlAndWiki(combined).toLowerCase().includes(rawQ)) {
+            results.push({
+              id: `sr-b-${b.id}`,
+              docId: doc.id,
+              docTitle: doc.title,
+              sectionId: sec.id,
+              sectionTitle: sec.title,
+              matchSource: 'Bullet',
+              snippet: makeSnippet(combined),
+            });
+          }
+        }
+        if (sec.table) {
+          const tableText = [
+            sec.table.headers.join(' '),
+            ...sec.table.rows.map((r) => r.cells.join(' · ')),
+          ].join(' | ');
+          if (tableText.toLowerCase().includes(rawQ)) {
+            const matchedRow = sec.table.rows.find((r) =>
+              r.cells.some((c) => c.toLowerCase().includes(rawQ))
+            );
+            results.push({
+              id: `sr-tbl-${sec.id}`,
+              docId: doc.id,
+              docTitle: doc.title,
+              sectionId: sec.id,
+              sectionTitle: sec.title,
+              matchSource: 'Table',
+              snippet: makeSnippet(matchedRow ? matchedRow.cells.join(' · ') : tableText),
+            });
+          }
+        }
+      }
+    }
+
+    const defaultOverviewSecId = activeGame === 'last-lantern' ? 'sec-pitch' : 'sec-sh-pitch';
+    for (const node of syncedStoryNodes) {
+      const combined = `${node.title} ${node.summary} ${node.details.join(' ')}`;
+      if (combined.toLowerCase().includes(rawQ)) {
+        const targetSecId = node.bibleSectionId || defaultOverviewSecId;
+        const owningDoc =
+          vaultDocs.find((d) => d.sections.some((s) => s.id === targetSecId)) ?? vaultDocs[0];
+        const owningSec =
+          owningDoc?.sections.find((s) => s.id === targetSecId) ?? owningDoc?.sections[0];
+        if (owningDoc && owningSec) {
+          results.push({
+            id: `sr-story-${node.nodeId}`,
+            docId: owningDoc.id,
+            docTitle: owningDoc.title,
+            sectionId: owningSec.id,
+            sectionTitle: owningSec.title,
+            matchSource: 'Synced Story',
+            snippet: makeSnippet(combined),
+          });
+        }
+      }
+    }
+
+    return results.slice(0, 20);
+  }, [vaultSearchQuery, vaultDocs, syncedStoryNodes, activeGame]);
+
+  const handleSelectSearchResult = useCallback(
+    (result: VaultSearchResult) => {
+      if (result.docId !== activeDocId) {
+        handleOpenDoc(result.docId);
+      }
+      setViewMode('doc');
+      setDockedIndexOpen(false);
+      if (result.sectionId) {
+        setCollapsedSectionIds((prev) => ({ ...prev, [result.sectionId]: false }));
+        scheduleTrackedTimeout(() => handleJumpSection(result.sectionId), 80);
+      }
+    },
+    [activeDocId, handleOpenDoc, handleJumpSection, scheduleTrackedTimeout]
+  );
+
+  // Editable Properties updater
+  const handleUpdateDocProperties = useCallback(
+    (patch: Partial<BibleDocProperties>, targetDocId = activeDocId) => {
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: prev[activeGame].map((doc) =>
+          doc.id === targetDocId
+            ? {
+                ...doc,
+                properties: {
+                  ...doc.properties,
+                  ...patch,
+                  lastUpdated: patch.lastUpdated ?? 'Just now',
+                },
+              }
+            : doc
+        ),
+      }));
+      if (sections[0]?.id) {
+        markSectionEdited(sections[0].id);
+      }
+    },
+    [activeGame, activeDocId, sections, markSectionEdited]
+  );
+
+  // Callout block creator
+  const handleAddCalloutToSection = useCallback(
+    (sectionId: string, kind: CalloutKind = 'locked-rule') => {
+      const defaults: Record<CalloutKind, { title: string; text: string }> = {
+        'locked-rule': {
+          title: 'Locked Rule',
+          text: 'Write the non-negotiable design or visual rule here...',
+        },
+        'open-question': {
+          title: 'Open Question',
+          text: 'What needs playtesting or a final call before lock?',
+        },
+        risk: {
+          title: 'Risk',
+          text: 'Note any gameplay, balance, or visual readability risk to watch.',
+        },
+      };
+      const newCallout: BibleCallout = {
+        id: `co-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        kind,
+        title: defaults[kind].title,
+        text: defaults[kind].text,
+      };
+      updateSection(sectionId, (sec) => ({
+        ...sec,
+        callouts: [...(sec.callouts || []), newCallout],
+      }));
+    },
+    [updateSection]
+  );
+
+  // Context Menu CRUD actions (Rename, Duplicate, Split View, Copy Link, Queue Note, Delete)
+  const showCopyFeedback = useCallback(
+    (msg: string) => {
+      setCopyToast(msg);
+      scheduleTrackedTimeout(() => setCopyToast(null), 2000);
+    },
+    [scheduleTrackedTimeout]
+  );
+
+  const handleCopyWikiLink = useCallback(
+    (label: string) => {
+      const linkText = `[[${label}]]`;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(linkText).catch(() => {
+          // ignore clipboard permission errors
+        });
+      }
+      showCopyFeedback(`Copied ${linkText}`);
+    },
+    [showCopyFeedback]
+  );
+
+  const handleDuplicateDoc = useCallback(
+    (docId: string) => {
+      const src = vaultDocs.find((d) => d.id === docId);
+      if (!src) return;
+      const suffix = Date.now().toString(36).slice(-4);
+      const copyTitle = `${src.title} (Copy)`;
+      const copySlug = `${src.slug}-copy-${suffix}`;
+      const newDoc: BibleDoc = {
+        ...src,
+        id: `${activeGame}-${copySlug}`,
+        slug: copySlug,
+        title: copyTitle,
+        fileName: `${copySlug}.md`,
+        properties: {
+          ...src.properties,
+          status: 'Draft',
+          lastUpdated: 'Just now',
+        },
+        sections: src.sections.map((s, idx) => ({
+          ...s,
+          id: `${s.id}-copy-${suffix}-${idx}`,
+          bullets: s.bullets?.map((b, bIdx) => ({ ...b, id: `${b.id}-c-${suffix}-${bIdx}` })),
+          callouts: s.callouts?.map((c, cIdx) => ({ ...c, id: `${c.id}-c-${suffix}-${cIdx}` })),
+        })),
+      };
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: [...prev[activeGame], newDoc],
+      }));
+      handleOpenDoc(newDoc.id);
+    },
+    [vaultDocs, activeGame, handleOpenDoc]
+  );
+
+  const handleDeleteDoc = useCallback(
+    (docId: string) => {
+      if (vaultDocs.length <= 1) return;
+      const remaining = vaultDocs.filter((d) => d.id !== docId);
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: remaining,
+      }));
+      if (activeDocId === docId && remaining[0]) {
+        setActiveDocIdByGame((prev) => ({ ...prev, [activeGame]: remaining[0].id }));
+        const firstSec = remaining[0].sections[0]?.id || '';
+        setActiveSectionId(firstSec);
+        setNoteSectionId(firstSec);
+      }
+      if (splitDocId === docId) {
+        setSplitDocId(null);
+      }
+    },
+    [vaultDocs, activeGame, activeDocId, splitDocId]
+  );
+
+  const handleCommitRenameDoc = useCallback(
+    (docId: string) => {
+      const nextTitle = renamingDocDraft.trim();
+      setRenamingDocId(null);
+      if (!nextTitle) return;
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: prev[activeGame].map((d) =>
+          d.id === docId
+            ? {
+                ...d,
+                title: nextTitle,
+                properties: { ...d.properties, lastUpdated: 'Just now' },
+              }
+            : d
+        ),
+      }));
+    },
+    [renamingDocDraft, activeGame]
+  );
+
+  const handleDuplicateSection = useCallback(
+    (docId: string, sectionId: string) => {
+      const suffix = Date.now().toString(36).slice(-4);
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: prev[activeGame].map((doc) => {
+          if (doc.id !== docId) return doc;
+          const idx = doc.sections.findIndex((s) => s.id === sectionId);
+          if (idx === -1) return doc;
+          const src = doc.sections[idx];
+          const clone: BibleSection = {
+            ...src,
+            id: `${src.id}-copy-${suffix}`,
+            title: `${src.title} (Copy)`,
+            bullets: src.bullets?.map((b, i) => ({ ...b, id: `${b.id}-c-${suffix}-${i}` })),
+            callouts: src.callouts?.map((c, i) => ({ ...c, id: `${c.id}-c-${suffix}-${i}` })),
+          };
+          const nextSections = [...doc.sections];
+          nextSections.splice(idx + 1, 0, clone);
+          return { ...doc, sections: nextSections };
+        }),
+      }));
+      markSectionEdited(sectionId);
+    },
+    [activeGame, markSectionEdited]
+  );
+
+  const handleDeleteSection = useCallback(
+    (docId: string, sectionId: string) => {
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: prev[activeGame].map((doc) => {
+          if (doc.id !== docId || doc.sections.length <= 1) return doc;
+          return {
+            ...doc,
+            sections: doc.sections.filter((s) => s.id !== sectionId),
+          };
+        }),
+      }));
+    },
+    [activeGame]
+  );
+
+  const handleQueueContextNote = useCallback(
+    (doc: BibleDoc, section?: BibleSection) => {
+      const targetSec = section ?? doc.sections[0];
+      onAddToReviewQueue({
+        targetId: targetSec?.linkedNodeId || 'n-human-1',
+        targetName: section
+          ? `Game Bible · ${doc.title} · ${section.title}`
+          : `Game Bible · ${doc.title}`,
+        tab: 'bible',
+        note: `Review ${section ? `section "${section.title}" in ` : ''}${doc.title} (docs/game-bible/${doc.fileName}).`,
+        attachments: [],
+        action: 'note',
+      });
+      showCopyFeedback(`Queued note for ${section ? section.title : doc.title}`);
+    },
+    [onAddToReviewQueue, showCopyFeedback]
+  );
+
+  // Push edited synced story node back to Story & Rules
+  const handlePushStorySync = useCallback(
+    (entry: SyncedStoryNodeEntry) => {
+      const draft = storySyncDrafts[entry.nodeId];
+      const nextTitle = (draft?.title ?? entry.title).trim() || entry.title;
+      const nextSummary = (draft?.summary ?? entry.summary).trim();
+      const nextDetails =
+        draft !== undefined
+          ? draft.detailsText
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean)
+          : entry.details;
+
+      onSyncBibleToStory?.({
+        nodeId: entry.nodeId,
+        title: nextTitle,
+        summary: nextSummary,
+        details: nextDetails,
+        updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+      setEditingStoryNodeId(null);
+      setPushedStoryNodeIds((prev) => ({ ...prev, [entry.nodeId]: true }));
+      scheduleTrackedTimeout(() => {
+        setPushedStoryNodeIds((prev) => ({ ...prev, [entry.nodeId]: false }));
+      }, 2400);
+    },
+    [storySyncDrafts, onSyncBibleToStory, scheduleTrackedTimeout]
+  );
+
+  // /slash Quick Command definitions
+  const slashCommands = useMemo(
+    () => [
+      { id: 'heading', label: '/heading', desc: 'Insert sub-heading block' },
+      { id: 'bullet', label: '/bullet', desc: 'Add bullet point to section' },
+      { id: 'callout', label: '/callout', desc: 'Insert Locked Rule / Question / Risk callout' },
+      { id: 'table', label: '/table', desc: 'Add tuning or spec table row' },
+      { id: 'image', label: '/image', desc: 'Attach image or reference media' },
+      { id: 'wikilink', label: '/wikilink', desc: 'Link to another Game Bible doc' },
+    ],
+    []
+  );
+
+  const filteredSlashCommands = useMemo(() => {
+    if (!slashMenu) return [];
+    const q = slashMenu.query.toLowerCase();
+    return slashCommands.filter(
+      (cmd) => cmd.id.includes(q) || cmd.label.includes(q) || cmd.desc.toLowerCase().includes(q)
+    );
+  }, [slashMenu, slashCommands]);
+
+  const handleSlashCheck = useCallback((sectionId: string, query: string | null, el: HTMLElement) => {
+    if (query === null) {
+      setSlashMenu((prev) => (prev && prev.activeEl === el ? null : prev));
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const top = Math.min(window.innerHeight - 250, rect.bottom + 6);
+    const left = Math.max(12, Math.min(window.innerWidth - 260, rect.left));
+    setSlashSelectedIdx(0);
+    setSlashMenu({ query, sectionId, top, left, activeEl: el });
+  }, []);
+
+  const handleAddBulletToSection = useCallback(
+    (sectionId: string) => {
+      const newId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      updateSection(sectionId, (sec) => ({
+        ...sec,
+        bullets: [
+          ...(sec.bullets || []),
+          {
+            id: newId,
+            lead: 'New design rule:',
+            text: 'Describe gameplay feel, pacing, or visual rule here...',
+          },
+        ],
+      }));
+    },
+    [updateSection]
+  );
+
+  const handleAddTableRowToSection = useCallback(
+    (sectionId: string) => {
+      const newRowId = `row-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      updateSection(sectionId, (sec) => {
+        if (sec.table) {
+          const colCount = sec.table.headers.length;
+          const defaultCells = sec.table.headers.map((h, idx) => {
+            if (idx === colCount - 1 && sec.table?.rows[0]?.statusColumnIndex === idx) {
+              return 'In progress';
+            }
+            return idx === 0 ? 'New item' : `Set ${h.toLowerCase()}`;
+          });
+          return {
+            ...sec,
+            table: {
+              ...sec.table,
+              rows: [
+                ...sec.table.rows,
+                {
+                  id: newRowId,
+                  cells: defaultCells,
+                  statusColumnIndex: sec.table.rows[0]?.statusColumnIndex,
+                },
+              ],
+            },
+          };
+        }
+        // Create a clean visual key/value tuning table on sections without a table yet
         return {
           ...sec,
           table: {
-            ...sec.table,
+            headers: ['Parameter', 'Target Value', 'Notes'],
+            alignments: ['left', 'left', 'right'],
             rows: [
-              ...sec.table.rows,
               {
                 id: newRowId,
-                cells: defaultCells,
-                statusColumnIndex: sec.table.rows[0]?.statusColumnIndex,
+                cells: ['Tuning key', 'Value', 'Locked for playtest'],
               },
             ],
           },
         };
+      });
+    },
+    [updateSection]
+  );
+
+  const handleExecuteSlashCommand = useCallback(
+    (cmdId: string) => {
+      const activeSlash = slashMenu;
+      const secId = activeSlash?.sectionId || targetEditSectionId;
+      // Strip the trailing /query from the active editable element before executing
+      if (activeSlash?.activeEl) {
+        const el = activeSlash.activeEl;
+        el.innerHTML = el.innerHTML.replace(/(?:^|\s|&nbsp;)\/[a-zA-Z]*$/, '');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      // Create a clean visual key/value tuning table on sections without a table yet
-      return {
-        ...sec,
-        table: {
-          headers: ['Parameter', 'Target Value', 'Notes'],
-          alignments: ['left', 'left', 'right'],
-          rows: [
-            {
-              id: newRowId,
-              cells: ['Tuning key', 'Value', 'Locked for playtest'],
-            },
-          ],
-        },
-      };
-    });
-  };
+      setSlashMenu(null);
+      if (!secId) return;
+
+      if (cmdId === 'heading') {
+        updateSection(secId, (sec) => ({
+          ...sec,
+          summary: `${sec.summary}<h3>New Sub-heading</h3>`,
+        }));
+      } else if (cmdId === 'bullet') {
+        handleAddBulletToSection(secId);
+      } else if (cmdId === 'callout') {
+        handleAddCalloutToSection(secId, 'locked-rule');
+      } else if (cmdId === 'table') {
+        handleAddTableRowToSection(secId);
+      } else if (cmdId === 'image') {
+        setFocusedSectionId(secId);
+        editorMediaInputRef.current?.click();
+      } else if (cmdId === 'wikilink') {
+        setFocusedSectionId(secId);
+        setLinkPickerOpen(true);
+      }
+    },
+    [
+      slashMenu,
+      targetEditSectionId,
+      updateSection,
+      handleAddBulletToSection,
+      handleAddCalloutToSection,
+      handleAddTableRowToSection,
+    ]
+  );
+
+  // Keyboard navigation for /slash menu
+  useEffect(() => {
+    if (!slashMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashMenu(null);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashSelectedIdx((i) =>
+          filteredSlashCommands.length > 0 ? (i + 1) % filteredSlashCommands.length : 0
+        );
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashSelectedIdx((i) =>
+          filteredSlashCommands.length > 0
+            ? (i - 1 + filteredSlashCommands.length) % filteredSlashCommands.length
+            : 0
+        );
+      } else if (e.key === 'Enter' && filteredSlashCommands.length > 0) {
+        e.preventDefault();
+        const chosen = filteredSlashCommands[slashSelectedIdx] ?? filteredSlashCommands[0];
+        if (chosen) handleExecuteSlashCommand(chosen.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [slashMenu, filteredSlashCommands, slashSelectedIdx, handleExecuteSlashCommand]);
 
   const handleInsertMediaFiles = (files: FileList | null) => {
     if (!files || files.length === 0 || !targetEditSectionId) return;
@@ -1782,7 +2742,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     scheduleTrackedTimeout(() => setNoteSubmitted(false), 2400);
   };
 
-  // Semantic surface & ink classes (Linear / Notion craft + WCAG ≥4.5:1 Dark Mode contrast)
+  // Semantic surface & ink classes (Linear / Notion craft + high-contrast Dark Mode)
   const sidebarBg = darkMode
     ? 'bg-[#0f141e] border-[#1f2937]'
     : 'bg-[#f8f9fb] border-[#e5e7eb]';
@@ -2057,6 +3017,15 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => targetEditSectionId && handleAddCalloutToSection(targetEditSectionId, 'locked-rule')}
+            title="Insert a Locked Rule, Open Question, or Risk callout block"
+            className={btnCls}
+          >
+            <Lock className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Callout</span>
+          </button>
+          <button
+            type="button"
             onClick={() => targetEditSectionId && handleAddTableRowToSection(targetEditSectionId)}
             title="Add a tuning or spec row to the active section"
             className={btnCls}
@@ -2067,7 +3036,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
           <button
             type="button"
             onClick={() => editorMediaInputRef.current?.click()}
-            title="Insert image, video, GIF, or reference file into the active section"
+            title="Insert image, video, GIF, or reference file (or press Ctrl+V to paste an image)"
             className={btnCls}
           >
             <ImagePlus className="w-3.5 h-3.5" />
@@ -2132,6 +3101,10 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
             )}
           </div>
         </div>
+
+        <span className={`hidden xl:inline text-[11px] ${inkMuted}`}>
+          Type <kbd className="px-1 py-0.5 rounded border border-current/20 font-mono text-[10px]">/</kbd> for commands · Ctrl+V to paste image
+        </span>
 
         <input
           ref={editorMediaInputRef}
@@ -2205,6 +3178,27 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
   );
 
   const renderVisualConceptMap = () => {
+    const customPositions = mapNodePositionsByGame[activeGame] || {};
+    const resolvedNodes = vaultGraph.nodes.map((node) => {
+      const custom = customPositions[node.id];
+      return custom ? { ...node, x: custom.x, y: custom.y } : node;
+    });
+    const resolvedById = new Map(resolvedNodes.map((n) => [n.id, n]));
+
+    const trimmedMapQuery = mapSearchQuery.trim().toLowerCase();
+    const matchingNodeIds = new Set<string>(
+      trimmedMapQuery
+        ? resolvedNodes
+            .filter(
+              (n) =>
+                n.title.toLowerCase().includes(trimmedMapQuery) ||
+                n.fileName.toLowerCase().includes(trimmedMapQuery) ||
+                n.summaryPreview.toLowerCase().includes(trimmedMapQuery)
+            )
+            .map((n) => n.id)
+        : resolvedNodes.map((n) => n.id)
+    );
+
     const activeHoverNeighbors = new Set<string>();
     if (hoveredMapDocId) {
       activeHoverNeighbors.add(hoveredMapDocId);
@@ -2214,111 +3208,319 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       }
     }
 
+    const handleMapWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const viewport = mapViewportRef.current;
+      if (!viewport) return;
+      const rect = viewport.getBoundingClientRect();
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const nextZoom = Math.min(2, Math.max(0.45, Number((mapZoom * factor).toFixed(3))));
+      const scaleRatio = nextZoom / mapZoom;
+      setMapPan((prev) => ({
+        x: cursorX - (cursorX - prev.x) * scaleRatio,
+        y: cursorY - (cursorY - prev.y) * scaleRatio,
+      }));
+      setMapZoom(nextZoom);
+    };
+
+    const handleMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.button !== 1) return;
+      if (!spaceHeld && e.button !== 1 && e.target !== e.currentTarget) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      mapDragRef.current = {
+        mode: 'pan',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origPanX: mapPan.x,
+        origPanY: mapPan.y,
+        moved: false,
+      };
+    };
+
+    const handleMapNodePointerDown = (
+      e: React.PointerEvent<HTMLButtonElement>,
+      node: { id: string; x: number; y: number }
+    ) => {
+      if (e.button !== 0) return;
+      if (spaceHeld) {
+        // Let Space+Drag pan the whole map even when starting over a node
+        e.preventDefault();
+        e.stopPropagation();
+        mapViewportRef.current?.setPointerCapture(e.pointerId);
+        mapDragRef.current = {
+          mode: 'pan',
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origPanX: mapPan.x,
+          origPanY: mapPan.y,
+          moved: false,
+        };
+        return;
+      }
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      mapDragRef.current = {
+        mode: 'node',
+        docId: node.id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origX: node.x,
+        origY: node.y,
+        moved: false,
+      };
+    };
+
+    const handleMapPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+      const drag = mapDragRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startClientX;
+      const dy = e.clientY - drag.startClientY;
+      if (!drag.moved && Math.hypot(dx, dy) > 4) {
+        drag.moved = true;
+      }
+      if (!drag.moved) return;
+      if (drag.mode === 'pan') {
+        setMapPan({
+          x: drag.origPanX + dx,
+          y: drag.origPanY + dy,
+        });
+      } else {
+        const nextX = drag.origX + dx / mapZoom;
+        const nextY = drag.origY + dy / mapZoom;
+        setMapNodePositionsByGame((prev) => ({
+          ...prev,
+          [activeGame]: {
+            ...(prev[activeGame] || {}),
+            [drag.docId]: { x: nextX, y: nextY },
+          },
+        }));
+      }
+    };
+
+    const handleMapPointerUp = () => {
+      if (mapDragRef.current?.moved) {
+        mapSuppressClickRef.current = true;
+        window.setTimeout(() => {
+          mapSuppressClickRef.current = false;
+        }, 40);
+      }
+      mapDragRef.current = null;
+    };
+
     return (
       <section className="py-5 space-y-3" aria-label="Visual Concept Map">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <h2 className={`text-[15px] font-semibold tracking-[-0.01em] ${inkPrimary}`}>
-              Visual Concept Map · {vaultGraph.nodes.length} linked docs
+              Visual Concept Map · {resolvedNodes.length} docs
             </h2>
             <p className={`text-[12px] ${inkMuted}`}>
-              Hover any card to trace its [[WikiLinks]] · click to jump straight into that visual doc
+              Drag cards to arrange · Space+Drag to pan · Ctrl+Wheel to zoom · Right-click for actions
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setViewMode('doc')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors ${
-              darkMode
-                ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
-                : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
-            }`}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Doc</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                value={mapSearchQuery}
+                onChange={(e) => setMapSearchQuery(e.target.value)}
+                placeholder="Filter nodes..."
+                aria-label="Filter concept map nodes"
+                className={`h-7 pl-7 pr-6 rounded-lg border text-[12px] w-[150px] outline-none transition-colors ${
+                  darkMode
+                    ? 'bg-[#141926] border-[#253046] text-slate-100 placeholder:text-slate-400 focus:border-indigo-400'
+                    : 'bg-white border-[#e5e7eb] text-slate-900 placeholder:text-slate-400 focus:border-indigo-500'
+                }`}
+              />
+              {mapSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setMapSearchQuery('')}
+                  aria-label="Clear map filter"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {!dockedMode && (
+              <div
+                className={`inline-flex items-center rounded-lg border overflow-hidden ${
+                  darkMode ? 'bg-[#141926] border-[#253046]' : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMapZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
+                  title="Zoom out"
+                  aria-label="Zoom out"
+                  className={`p-1.5 transition-colors cursor-pointer ${
+                    darkMode ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span className={`px-1.5 text-[11px] font-medium tabular-nums ${inkSecondary}`}>
+                  {Math.round(mapZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMapZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                  className={`p-1.5 transition-colors cursor-pointer ${
+                    darkMode ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMapPan({ x: 0, y: 0 });
+                    setMapZoom(1);
+                    setMapNodePositionsByGame((prev) => ({ ...prev, [activeGame]: {} }));
+                  }}
+                  title="Reset map layout & zoom"
+                  aria-label="Reset map layout"
+                  className={`p-1.5 border-l transition-colors cursor-pointer ${hairline} ${
+                    darkMode ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setViewMode('doc')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors ${
+                darkMode
+                  ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
+                  : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+              }`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Doc</span>
+            </button>
+          </div>
         </div>
 
         {dockedMode ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {vaultGraph.nodes.map((node) => {
-              const isCurrent = node.id === activeDoc.id;
-              const linksCount = vaultGraph.connectionCounts.get(node.id) || 0;
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  onClick={() => {
-                    handleOpenDoc(node.id);
-                    setViewMode('doc');
-                  }}
-                  className={`text-left rounded-xl border overflow-hidden transition-all cursor-pointer flex flex-col ${
-                    isCurrent
-                      ? darkMode
-                        ? 'bg-[#161e2e] border-indigo-400/70 ring-1 ring-indigo-400/40'
-                        : 'bg-indigo-50/40 border-indigo-400 ring-1 ring-indigo-200'
-                      : darkMode
-                        ? 'bg-[#111623] border-[#253046] hover:border-indigo-400/60'
-                        : 'bg-white border-[#e5e7eb] hover:border-indigo-300'
-                  }`}
-                >
-                  {node.thumbnail ? (
-                    <img
-                      src={node.thumbnail}
-                      alt={node.title}
-                      className="w-full h-24 object-cover block"
-                    />
-                  ) : (
-                    <div
-                      className={`w-full h-16 flex items-center justify-center ${
-                        darkMode ? 'bg-[#182132] text-indigo-300' : 'bg-[#f3f4f6] text-indigo-500'
-                      }`}
-                    >
-                      <FileText className="w-5 h-5 opacity-75" />
-                    </div>
-                  )}
-                  <div className="p-2.5 space-y-1 flex-1">
-                    <div className={`text-[12.5px] font-semibold leading-snug ${inkPrimary}`}>
-                      {node.title}
-                    </div>
-                    <div className={`text-[10.5px] ${inkMuted}`}>
-                      {node.sectionCount} section{node.sectionCount === 1 ? '' : 's'} · {linksCount} link{linksCount === 1 ? '' : 's'}
-                    </div>
-                    {node.summaryPreview && (
-                      <p className={`text-[11px] leading-snug line-clamp-2 ${inkMuted}`}>
-                        {node.summaryPreview}
-                      </p>
+            {resolvedNodes
+              .filter((n) => matchingNodeIds.has(n.id))
+              .map((node) => {
+                const isCurrent = node.id === activeDoc.id;
+                const linksCount = vaultGraph.connectionCounts.get(node.id) || 0;
+                const isOrphan = linksCount === 0;
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onContextMenu={(e) =>
+                      contextMenu.openMenu(e, { kind: 'graph-node', docId: node.id })
+                    }
+                    onClick={() => {
+                      handleOpenDoc(node.id);
+                      setViewMode('doc');
+                    }}
+                    className={`text-left rounded-xl border overflow-hidden transition-colors cursor-pointer flex flex-col ${
+                      isCurrent
+                        ? darkMode
+                          ? 'bg-[#161e2e] border-indigo-400/70 ring-1 ring-indigo-400/40'
+                          : 'bg-indigo-50/40 border-indigo-400 ring-1 ring-indigo-200'
+                        : darkMode
+                          ? 'bg-[#111623] border-[#253046] hover:border-indigo-400/60'
+                          : 'bg-white border-[#e5e7eb] hover:border-indigo-300'
+                    }`}
+                  >
+                    {node.thumbnail ? (
+                      <img
+                        src={node.thumbnail}
+                        alt={node.title}
+                        className="w-full h-24 object-cover block"
+                      />
+                    ) : (
+                      <div
+                        className={`w-full h-16 flex items-center justify-center ${
+                          darkMode ? 'bg-[#182132] text-indigo-300' : 'bg-[#f3f4f6] text-indigo-500'
+                        }`}
+                      >
+                        <FileText className="w-5 h-5 opacity-75" />
+                      </div>
                     )}
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="p-2.5 space-y-1 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className={`text-[12.5px] font-semibold leading-snug truncate ${inkPrimary}`}>
+                          {node.title}
+                        </div>
+                        {isOrphan && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-400 border border-amber-500/40 shrink-0">
+                            Orphan
+                          </span>
+                        )}
+                      </div>
+                      <div className={`text-[10.5px] ${inkMuted}`}>
+                        {node.sectionCount} section{node.sectionCount === 1 ? '' : 's'} · {linksCount} link{linksCount === 1 ? '' : 's'}
+                      </div>
+                      {node.summaryPreview && (
+                        <p className={`text-[11px] leading-snug line-clamp-2 ${inkMuted}`}>
+                          {node.summaryPreview}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
           </div>
         ) : (
           <div
-            className={`canvas-dot-grid rounded-2xl border overflow-x-auto ${
-              darkMode ? 'border-[#253046]' : 'border-[#e5e7eb]'
-            }`}
+            ref={mapViewportRef}
+            onWheel={handleMapWheel}
+            onPointerDown={handleMapPointerDown}
+            onPointerMove={handleMapPointerMove}
+            onPointerUp={handleMapPointerUp}
+            onPointerCancel={handleMapPointerUp}
+            className={`canvas-dot-grid relative rounded-2xl border overflow-hidden select-none ${
+              spaceHeld ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+            } ${darkMode ? 'border-[#253046]' : 'border-[#e5e7eb]'}`}
+            style={{ height: Math.max(480, vaultGraph.height) }}
           >
             <div
-              className="relative mx-auto"
-              style={{ width: vaultGraph.width, height: vaultGraph.height }}
+              className="relative origin-top-left"
+              style={{
+                width: vaultGraph.width,
+                height: vaultGraph.height,
+                transform: `translate(${mapPan.x}px, ${mapPan.y}px) scale(${mapZoom})`,
+              }}
             >
               <svg
-                width={vaultGraph.width}
-                height={vaultGraph.height}
-                viewBox={`0 0 ${vaultGraph.width} ${vaultGraph.height}`}
-                className="absolute inset-0 pointer-events-none"
+                width={vaultGraph.width + 600}
+                height={vaultGraph.height + 600}
+                viewBox={`-300 -300 ${vaultGraph.width + 600} ${vaultGraph.height + 600}`}
+                className="absolute -left-[300px] -top-[300px] pointer-events-none"
                 aria-hidden="true"
               >
                 {vaultGraph.edges.map((edge) => {
-                  const from = vaultGraph.nodeById.get(edge.fromId);
-                  const to = vaultGraph.nodeById.get(edge.toId);
+                  const from = resolvedById.get(edge.fromId);
+                  const to = resolvedById.get(edge.toId);
                   if (!from || !to) return null;
+                  const matchesFilter =
+                    !trimmedMapQuery ||
+                    (matchingNodeIds.has(edge.fromId) && matchingNodeIds.has(edge.toId));
                   const isHighlighted =
-                    !hoveredMapDocId ||
-                    edge.fromId === hoveredMapDocId ||
-                    edge.toId === hoveredMapDocId;
+                    matchesFilter &&
+                    (!hoveredMapDocId ||
+                      edge.fromId === hoveredMapDocId ||
+                      edge.toId === hoveredMapDocId);
                   const midX = (from.x + to.x) / 2;
                   const midY = (from.y + to.y) / 2;
                   const curveOffset = Math.abs(from.x - to.x) < 40 ? 28 : 0;
@@ -2338,17 +3540,21 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                             : '#cbd5e1'
                       }
                       strokeWidth={hoveredMapDocId && isHighlighted ? 2.5 : 1.75}
-                      strokeOpacity={isHighlighted ? 0.9 : 0.35}
+                      strokeOpacity={isHighlighted ? 0.9 : 0.25}
                     />
                   );
                 })}
               </svg>
 
-              {vaultGraph.nodes.map((node) => {
+              {resolvedNodes.map((node) => {
                 const isCurrent = node.id === activeDoc.id;
-                const isDimmed =
+                const isFilterDimmed = trimmedMapQuery.length > 0 && !matchingNodeIds.has(node.id);
+                const isHoverDimmed =
                   hoveredMapDocId !== null && !activeHoverNeighbors.has(node.id);
+                const isDimmed = isFilterDimmed || isHoverDimmed;
                 const linksCount = vaultGraph.connectionCounts.get(node.id) || 0;
+                const isOrphan = linksCount === 0;
+
                 return (
                   <button
                     key={node.id}
@@ -2357,8 +3563,18 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                     onMouseLeave={() => setHoveredMapDocId(null)}
                     onFocus={() => setHoveredMapDocId(node.id)}
                     onBlur={() => setHoveredMapDocId(null)}
-                    onClick={() => {
-                      handleOpenDoc(node.id);
+                    onPointerDown={(e) => handleMapNodePointerDown(e, node)}
+                    onPointerMove={handleMapPointerMove}
+                    onPointerUp={handleMapPointerUp}
+                    onContextMenu={(e) =>
+                      contextMenu.openMenu(e, { kind: 'graph-node', docId: node.id })
+                    }
+                    onClick={(e) => {
+                      if (mapSuppressClickRef.current) {
+                        e.preventDefault();
+                        return;
+                      }
+                      handleOpenDocOrSplit(node.id, { split: e.ctrlKey || e.metaKey });
                       setViewMode('doc');
                     }}
                     style={{
@@ -2366,23 +3582,28 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                       top: node.y - 74,
                       width: 204,
                     }}
-                    className={`absolute rounded-xl border text-left overflow-hidden shadow-md transition-all cursor-pointer ${
-                      isDimmed ? 'opacity-40' : 'opacity-100'
-                    } ${
+                    className={`absolute rounded-xl border text-left overflow-hidden shadow-md transition-opacity transition-colors ${
+                      spaceHeld ? 'cursor-grab' : 'cursor-pointer'
+                    } ${isDimmed ? 'opacity-30' : 'opacity-100'} ${
                       isCurrent
                         ? darkMode
                           ? 'bg-[#161e2e] border-indigo-400 ring-2 ring-indigo-500/40 z-20'
                           : 'bg-white border-indigo-500 ring-2 ring-indigo-200 z-20'
-                        : darkMode
-                          ? 'bg-[#111623] border-[#334155] hover:border-indigo-400 hover:shadow-lg z-10'
-                          : 'bg-white border-[#d6d3cb] hover:border-indigo-400 hover:shadow-lg z-10'
+                        : isOrphan
+                          ? darkMode
+                            ? 'bg-[#111623] border-amber-500/60 hover:border-amber-400 hover:shadow-lg z-10'
+                            : 'bg-white border-amber-400 hover:border-amber-500 hover:shadow-lg z-10'
+                          : darkMode
+                            ? 'bg-[#111623] border-[#334155] hover:border-indigo-400 hover:shadow-lg z-10'
+                            : 'bg-white border-[#d6d3cb] hover:border-indigo-400 hover:shadow-lg z-10'
                     }`}
                   >
                     {node.thumbnail ? (
                       <img
                         src={node.thumbnail}
                         alt={node.title}
-                        className="w-full h-[80px] object-cover block"
+                        draggable={false}
+                        className="w-full h-[80px] object-cover block pointer-events-none"
                       />
                     ) : (
                       <div
@@ -2393,9 +3614,23 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                         <FileText className="w-5 h-5 opacity-80" />
                       </div>
                     )}
-                    <div className="px-2.5 py-2 space-y-0.5">
-                      <div className={`text-[12px] font-semibold leading-tight truncate ${inkPrimary}`}>
-                        {node.title}
+                    <div className="px-2.5 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className={`text-[12px] font-semibold leading-tight truncate ${inkPrimary}`}>
+                          {node.title}
+                        </div>
+                        {isOrphan && (
+                          <span
+                            title="This doc has no incoming or outgoing [[WikiLinks]] yet"
+                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold shrink-0 border ${
+                              darkMode
+                                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                : 'bg-amber-50 text-amber-700 border-amber-300'
+                            }`}
+                          >
+                            Orphan
+                          </span>
+                        )}
                       </div>
                       <div className={`text-[10px] truncate ${inkMuted}`}>
                         {node.sectionCount} sec · {linksCount} link{linksCount === 1 ? '' : 's'}
@@ -2469,8 +3704,34 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
           </div>
 
           {!dockedMode && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {renderViewModeToggle()}
+              <button
+                type="button"
+                onClick={() => {
+                  if (splitDocId) {
+                    setSplitDocId(null);
+                  } else {
+                    const fallbackDoc =
+                      vaultDocs.find((d) => d.id !== activeDoc.id) ?? activeDoc;
+                    setSplitDocId(fallbackDoc.id);
+                    setViewMode('doc');
+                  }
+                }}
+                title="Toggle side-by-side Split View (or Ctrl+Click any [[WikiLink]])"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                  splitDocId
+                    ? darkMode
+                      ? 'bg-indigo-500/25 border-indigo-400/50 text-indigo-100'
+                      : 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : darkMode
+                      ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+                }`}
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+                <span>Split</span>
+              </button>
               {!fullChatOpen && (
                 <button
                   type="button"
@@ -2520,6 +3781,115 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               </button>
             </div>
           )}
+        </div>
+
+        {/* Editable Properties Metadata Header (Status, Owner, Version, Last Updated) */}
+        <div
+          className={`mt-3.5 flex flex-wrap items-center gap-2 text-[12px] ${
+            darkMode ? 'text-slate-300' : 'text-slate-600'
+          }`}
+        >
+          <div
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+              darkMode
+                ? 'bg-[#141926] border-[#253046]'
+                : 'bg-[#f8f9fb] border-[#e5e7eb]'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                activeDoc.properties.status === 'Locked'
+                  ? 'bg-emerald-500'
+                  : activeDoc.properties.status === 'Review'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-400'
+              }`}
+            />
+            <span className={`text-[11px] font-medium ${inkMuted}`}>Status</span>
+            <select
+              aria-label="Document status"
+              value={activeDoc.properties.status}
+              onChange={(e) =>
+                handleUpdateDocProperties({ status: e.target.value as DocStatus })
+              }
+              className={`bg-transparent font-semibold text-[12px] outline-none cursor-pointer rounded px-0.5 dark:bg-slate-900 dark:text-slate-100 ${
+                darkMode ? 'bg-slate-900 text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <option value="Draft" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                Draft
+              </option>
+              <option value="Review" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                Review
+              </option>
+              <option value="Locked" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                Locked
+              </option>
+            </select>
+          </div>
+
+          <div
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+              darkMode
+                ? 'bg-[#141926] border-[#253046]'
+                : 'bg-[#f8f9fb] border-[#e5e7eb]'
+            }`}
+          >
+            <span className={`text-[11px] font-medium ${inkMuted}`}>Owner</span>
+            {isEditing ? (
+              <input
+                type="text"
+                aria-label="Document owner"
+                value={activeDoc.properties.owner}
+                onChange={(e) => handleUpdateDocProperties({ owner: e.target.value })}
+                className={`w-[92px] bg-transparent font-medium text-[12px] outline-none border-b ${
+                  darkMode
+                    ? 'border-slate-600 text-slate-100 focus:border-indigo-400'
+                    : 'border-slate-300 text-slate-900 focus:border-indigo-500'
+                }`}
+              />
+            ) : (
+              <span className={`font-medium ${inkPrimary}`}>{activeDoc.properties.owner}</span>
+            )}
+          </div>
+
+          <div
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+              darkMode
+                ? 'bg-[#141926] border-[#253046]'
+                : 'bg-[#f8f9fb] border-[#e5e7eb]'
+            }`}
+          >
+            <span className={`text-[11px] font-medium ${inkMuted}`}>Version</span>
+            {isEditing ? (
+              <input
+                type="text"
+                aria-label="Document version"
+                value={activeDoc.properties.version}
+                onChange={(e) => handleUpdateDocProperties({ version: e.target.value })}
+                className={`w-[54px] bg-transparent font-medium text-[12px] tabular-nums outline-none border-b ${
+                  darkMode
+                    ? 'border-slate-600 text-slate-100 focus:border-indigo-400'
+                    : 'border-slate-300 text-slate-900 focus:border-indigo-500'
+                }`}
+              />
+            ) : (
+              <span className={`font-medium tabular-nums ${inkPrimary}`}>
+                {activeDoc.properties.version}
+              </span>
+            )}
+          </div>
+
+          <div
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+              darkMode
+                ? 'bg-[#141926] border-[#253046]'
+                : 'bg-[#f8f9fb] border-[#e5e7eb]'
+            }`}
+          >
+            <span className={`text-[11px] font-medium ${inkMuted}`}>Updated</span>
+            <span className={`font-medium ${inkPrimary}`}>{activeDoc.properties.lastUpdated}</span>
+          </div>
         </div>
 
         {/* Crisp green status pill + 1-click Queue Bible edits for AI whenever edited */}
@@ -2572,6 +3942,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       <div>
         {sections.map((section, sectionIdx) => {
           const isLast = sectionIdx === sections.length - 1;
+          const isCollapsed = Boolean(collapsedSectionIds[section.id]);
           return (
             <section
               key={section.id}
@@ -2579,11 +3950,42 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               onClick={() => {
                 if (isEditing) setFocusedSectionId(section.id);
               }}
+              onContextMenu={(e) =>
+                contextMenu.openMenu(e, {
+                  kind: 'section',
+                  docId: activeDoc.id,
+                  sectionId: section.id,
+                })
+              }
               className={`py-5 ${isLast ? '' : `border-b ${hairline}`}`}
             >
               {/* Section Heading row */}
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCollapsedSectionIds((prev) => ({
+                        ...prev,
+                        [section.id]: !prev[section.id],
+                      }));
+                    }}
+                    aria-expanded={!isCollapsed}
+                    aria-label={isCollapsed ? `Expand ${section.title}` : `Collapse ${section.title}`}
+                    title={isCollapsed ? 'Expand section' : 'Collapse section'}
+                    className={`p-1 -ml-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+                      darkMode
+                        ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
                   <EditableRichText
                     as="h2"
                     html={section.title}
@@ -2609,6 +4011,12 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                   canvasLinkButton(section.linkedNodeId)}
               </div>
 
+              {isCollapsed ? (
+                <p className={`mt-2 pl-6 text-[13px] truncate ${inkMuted}`}>
+                  {stripHtmlAndWiki(section.summary)}
+                </p>
+              ) : (
+                <>
               {/* Section summary paragraph */}
               <EditableRichText
                 as="p"
@@ -2616,15 +4024,162 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                 isEditing={isEditing}
                 resetKey={`${activeGame}-${activeDoc.id}-${section.id}-summary`}
                 docs={wikiDocRefs}
-                onOpenDoc={(id) => handleOpenDoc(id)}
+                onOpenDoc={handleOpenDocOrSplit}
+                onLinkHoverStart={handleLinkHoverStart}
+                onLinkHoverEnd={handleLinkHoverEnd}
                 darkMode={darkMode}
                 className={`mt-2.5 text-[14px] leading-[1.65] max-w-[68ch] ${inkBody}`}
                 editClassName={editRingCls}
                 onFocusBlock={() => setFocusedSectionId(section.id)}
+                onSlashCheck={(q, el) => handleSlashCheck(section.id, q, el)}
                 onCommit={(nextSummary) =>
                   updateSection(section.id, (sec) => ({ ...sec, summary: nextSummary }))
                 }
               />
+
+              {/* Styled Callout Blocks (Locked Rule / Open Question / Risk) */}
+              {section.callouts && section.callouts.length > 0 && (
+                <div className="mt-3.5 space-y-2.5">
+                  {section.callouts.map((callout) => {
+                    const toneCls =
+                      callout.kind === 'locked-rule'
+                        ? darkMode
+                          ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-100'
+                          : 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                        : callout.kind === 'open-question'
+                          ? darkMode
+                            ? 'bg-indigo-950/35 border-indigo-400/40 text-indigo-100'
+                            : 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                          : darkMode
+                            ? 'bg-amber-950/30 border-amber-500/40 text-amber-100'
+                            : 'bg-amber-50/85 border-amber-200 text-amber-950';
+                    const CalloutIcon =
+                      callout.kind === 'locked-rule'
+                        ? Lock
+                        : callout.kind === 'open-question'
+                          ? HelpCircle
+                          : AlertTriangle;
+                    const iconCls =
+                      callout.kind === 'locked-rule'
+                        ? 'text-emerald-500'
+                        : callout.kind === 'open-question'
+                          ? 'text-indigo-400'
+                          : 'text-amber-500';
+                    const kindLabel =
+                      callout.kind === 'locked-rule'
+                        ? 'Locked Rule'
+                        : callout.kind === 'open-question'
+                          ? 'Open Question'
+                          : 'Risk';
+
+                    return (
+                      <div
+                        key={callout.id}
+                        className={`rounded-xl border px-3.5 py-2.5 space-y-1.5 ${toneCls}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <CalloutIcon className={`w-4 h-4 shrink-0 ${iconCls}`} />
+                            {isEditing ? (
+                              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                                <select
+                                  aria-label="Callout type"
+                                  value={callout.kind}
+                                  onChange={(e) => {
+                                    const nextKind = e.target.value as CalloutKind;
+                                    updateSection(section.id, (sec) => ({
+                                      ...sec,
+                                      callouts: (sec.callouts || []).map((c) =>
+                                        c.id === callout.id ? { ...c, kind: nextKind } : c
+                                      ),
+                                    }));
+                                  }}
+                                  className={`h-6 px-1.5 rounded border text-[11.5px] font-semibold outline-none cursor-pointer dark:bg-slate-900 dark:text-slate-100 ${
+                                    darkMode
+                                      ? 'bg-slate-900 border-slate-700 text-slate-100'
+                                      : 'bg-white border-slate-300 text-slate-900'
+                                  }`}
+                                >
+                                  <option value="locked-rule" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                                    Locked Rule
+                                  </option>
+                                  <option value="open-question" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                                    Open Question
+                                  </option>
+                                  <option value="risk" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                                    Risk
+                                  </option>
+                                </select>
+                                <input
+                                  type="text"
+                                  value={callout.title}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateSection(section.id, (sec) => ({
+                                      ...sec,
+                                      callouts: (sec.callouts || []).map((c) =>
+                                        c.id === callout.id ? { ...c, title: val } : c
+                                      ),
+                                    }));
+                                  }}
+                                  className={`flex-1 min-w-[140px] bg-transparent font-semibold text-[13px] outline-none border-b ${
+                                    darkMode
+                                      ? 'border-white/20 text-white focus:border-white/50'
+                                      : 'border-black/15 text-slate-900 focus:border-black/40'
+                                  }`}
+                                />
+                              </div>
+                            ) : (
+                              <span className="text-[13px] font-semibold truncate">
+                                {callout.title || kindLabel}
+                              </span>
+                            )}
+                          </div>
+                          {isEditing && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSection(section.id, (sec) => ({
+                                  ...sec,
+                                  callouts: (sec.callouts || []).filter(
+                                    (c) => c.id !== callout.id
+                                  ),
+                                }))
+                              }
+                              aria-label="Remove callout"
+                              className="p-1 rounded opacity-75 hover:opacity-100 hover:bg-black/10 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        {isEditing ? (
+                          <textarea
+                            rows={2}
+                            value={callout.text}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateSection(section.id, (sec) => ({
+                                ...sec,
+                                callouts: (sec.callouts || []).map((c) =>
+                                  c.id === callout.id ? { ...c, text: val } : c
+                                ),
+                              }));
+                            }}
+                            className={`w-full rounded-md border px-2 py-1 text-[13px] leading-snug outline-none resize-none ${
+                              darkMode
+                                ? 'bg-slate-950/60 border-white/15 text-slate-100'
+                                : 'bg-white/80 border-black/10 text-slate-900'
+                            }`}
+                          />
+                        ) : (
+                          <p className="text-[13px] leading-[1.55] opacity-90">{callout.text}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Bullet list (if any or in Edit mode) */}
               {((section.bullets && section.bullets.length > 0) || isEditing) && (
@@ -2664,11 +4219,14 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                                 isEditing={isEditing}
                                 resetKey={`${activeGame}-${activeDoc.id}-${bullet.id}-text`}
                                 docs={wikiDocRefs}
-                                onOpenDoc={(id) => handleOpenDoc(id)}
+                                onOpenDoc={handleOpenDocOrSplit}
+                                onLinkHoverStart={handleLinkHoverStart}
+                                onLinkHoverEnd={handleLinkHoverEnd}
                                 darkMode={darkMode}
                                 className={inkBody}
                                 editClassName={editRingCls}
                                 onFocusBlock={() => setFocusedSectionId(section.id)}
+                                onSlashCheck={(q, el) => handleSlashCheck(section.id, q, el)}
                                 onCommit={(nextText) =>
                                   updateSection(section.id, (sec) => ({
                                     ...sec,
@@ -2768,87 +4326,248 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                       </span>
                     </div>
                     <div className="space-y-2">
-                      {sectionSyncedNodes.map((entry) => (
-                        <div
-                          key={entry.nodeId}
-                          className={`rounded-lg border p-2.5 space-y-1.5 ${
-                            darkMode
-                              ? 'bg-slate-900/80 border-slate-700/80'
-                              : 'bg-white border-emerald-200/80'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className={`text-[13px] font-semibold truncate ${inkPrimary}`}>
-                                {entry.title}
-                              </span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
-                                  darkMode
-                                    ? 'bg-slate-800 text-slate-200 border border-slate-700'
-                                    : 'bg-slate-100 text-slate-700'
-                                }`}
-                              >
-                                {entry.kind}
-                              </span>
-                            </div>
-                            <span className={`text-[10.5px] tabular-nums shrink-0 ${inkMuted}`}>
-                              {entry.updatedAt}
-                            </span>
-                          </div>
-                          {entry.summary && (
-                            <p className={`text-[12.5px] leading-snug ${inkBody}`}>
-                              {entry.summary}
-                            </p>
-                          )}
-                          {entry.details.length > 0 && (
-                            <ul className={`list-disc pl-4 space-y-0.5 text-[12px] ${inkBody}`}>
-                              {entry.details.map((d, i) => (
-                                <li key={`${entry.nodeId}-d-${i}`}>{d}</li>
-                              ))}
-                            </ul>
-                          )}
-                          {entry.media && entry.media.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 pt-1">
-                              {entry.media.map((m) =>
-                                m.kind === 'image' ? (
-                                  <button
-                                    key={m.id}
-                                    type="button"
-                                    onClick={() =>
-                                      openMediaLightbox({
-                                        src: m.src,
-                                        title: m.name,
-                                        subtitle: entry.title,
-                                      })
+                      {sectionSyncedNodes.map((entry) => {
+                        const isEditingStory = editingStoryNodeId === entry.nodeId;
+                        const draft = storySyncDrafts[entry.nodeId];
+                        const displayTitle = draft?.title ?? entry.title;
+                        const displaySummary = draft?.summary ?? entry.summary;
+                        const displayDetails =
+                          draft !== undefined
+                            ? draft.detailsText
+                                .split('\n')
+                                .map((l) => l.trim())
+                                .filter(Boolean)
+                            : entry.details;
+                        const wasPushed = Boolean(pushedStoryNodeIds[entry.nodeId]);
+
+                        return (
+                          <div
+                            key={entry.nodeId}
+                            className={`rounded-lg border p-2.5 space-y-2 ${
+                              darkMode
+                                ? 'bg-slate-900/80 border-slate-700/80'
+                                : 'bg-white border-emerald-200/80'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className={`text-[13px] font-semibold truncate ${inkPrimary}`}>
+                                  {displayTitle}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                                    darkMode
+                                      ? 'bg-slate-800 text-slate-200 border border-slate-700'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {entry.kind}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className={`text-[10.5px] tabular-nums ${inkMuted}`}>
+                                  {entry.updatedAt}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditingStory) {
+                                      setEditingStoryNodeId(null);
+                                    } else {
+                                      setStorySyncDrafts((prev) => ({
+                                        ...prev,
+                                        [entry.nodeId]: prev[entry.nodeId] ?? {
+                                          title: entry.title,
+                                          summary: entry.summary,
+                                          detailsText: entry.details.join('\n'),
+                                        },
+                                      }));
+                                      setEditingStoryNodeId(entry.nodeId);
                                     }
-                                    className="w-16 h-12 rounded-md overflow-hidden border border-black/10 cursor-zoom-in shrink-0"
-                                    title={`Preview ${m.name}`}
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                                    darkMode
+                                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <Pencil className="w-2.5 h-2.5" />
+                                  <span>{isEditingStory ? 'Close' : 'Edit'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToStoryNode?.(entry.nodeId)}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                                    darkMode
+                                      ? 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/25'
+                                      : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  <span>Jump to node in Story ↗</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {isEditingStory ? (
+                              <div className="space-y-2 pt-1">
+                                <input
+                                  type="text"
+                                  value={draft?.title ?? entry.title}
+                                  onChange={(e) =>
+                                    setStorySyncDrafts((prev) => ({
+                                      ...prev,
+                                      [entry.nodeId]: {
+                                        title: e.target.value,
+                                        summary: prev[entry.nodeId]?.summary ?? entry.summary,
+                                        detailsText:
+                                          prev[entry.nodeId]?.detailsText ??
+                                          entry.details.join('\n'),
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Node title"
+                                  className={`w-full rounded-md border px-2 py-1 text-[12.5px] font-semibold outline-none ${
+                                    darkMode
+                                      ? 'bg-[#0c0f16] border-[#253046] text-slate-100 focus:border-indigo-400'
+                                      : 'bg-[#f8f9fb] border-slate-300 text-slate-900 focus:border-indigo-500'
+                                  }`}
+                                />
+                                <textarea
+                                  rows={2}
+                                  value={draft?.summary ?? entry.summary}
+                                  onChange={(e) =>
+                                    setStorySyncDrafts((prev) => ({
+                                      ...prev,
+                                      [entry.nodeId]: {
+                                        title: prev[entry.nodeId]?.title ?? entry.title,
+                                        summary: e.target.value,
+                                        detailsText:
+                                          prev[entry.nodeId]?.detailsText ??
+                                          entry.details.join('\n'),
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Summary synced to Story & Rules..."
+                                  className={`w-full rounded-md border px-2 py-1 text-[12px] outline-none resize-none ${
+                                    darkMode
+                                      ? 'bg-[#0c0f16] border-[#253046] text-slate-100 focus:border-indigo-400'
+                                      : 'bg-[#f8f9fb] border-slate-300 text-slate-900 focus:border-indigo-500'
+                                  }`}
+                                />
+                                <textarea
+                                  rows={2}
+                                  value={draft?.detailsText ?? entry.details.join('\n')}
+                                  onChange={(e) =>
+                                    setStorySyncDrafts((prev) => ({
+                                      ...prev,
+                                      [entry.nodeId]: {
+                                        title: prev[entry.nodeId]?.title ?? entry.title,
+                                        summary: prev[entry.nodeId]?.summary ?? entry.summary,
+                                        detailsText: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="One rule or detail per line..."
+                                  className={`w-full rounded-md border px-2 py-1 text-[12px] outline-none resize-none ${
+                                    darkMode
+                                      ? 'bg-[#0c0f16] border-[#253046] text-slate-100 focus:border-indigo-400'
+                                      : 'bg-[#f8f9fb] border-slate-300 text-slate-900 focus:border-indigo-500'
+                                  }`}
+                                />
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePushStorySync(entry)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11.5px] font-semibold transition-colors cursor-pointer"
                                   >
-                                    <img
-                                      src={m.src}
-                                      alt={m.name}
-                                      className="w-full h-full object-cover"
-                                    />
+                                    <RefreshCw className="w-3 h-3" />
+                                    <span>Push changes to Story</span>
                                   </button>
-                                ) : (
-                                  <span
-                                    key={m.id}
-                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] max-w-[180px] ${
-                                      darkMode
-                                        ? 'bg-slate-800 border-slate-700 text-slate-200'
-                                        : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                {displaySummary && (
+                                  <p className={`text-[12.5px] leading-snug ${inkBody}`}>
+                                    {displaySummary}
+                                  </p>
+                                )}
+                                {displayDetails.length > 0 && (
+                                  <ul className={`list-disc pl-4 space-y-0.5 text-[12px] ${inkBody}`}>
+                                    {displayDetails.map((d, i) => (
+                                      <li key={`${entry.nodeId}-d-${i}`}>{d}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <div className="flex items-center justify-end gap-2 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePushStorySync(entry)}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                                      wasPushed
+                                        ? 'bg-emerald-600 text-white'
+                                        : darkMode
+                                          ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 hover:bg-emerald-500/30'
+                                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
                                     }`}
                                   >
-                                    <Paperclip className="w-3 h-3 shrink-0 opacity-75" />
-                                    <span className="truncate">{m.name}</span>
-                                  </span>
-                                )
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                                    {wasPushed ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>Pushed to Story</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <RefreshCw className="w-3 h-3" />
+                                        <span>Push changes to Story</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                            {entry.media && entry.media.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {entry.media.map((m) =>
+                                  m.kind === 'image' ? (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() =>
+                                        openMediaLightbox({
+                                          src: m.src,
+                                          title: m.name,
+                                          subtitle: displayTitle,
+                                        })
+                                      }
+                                      className="w-16 h-12 rounded-md overflow-hidden border border-black/10 cursor-zoom-in shrink-0"
+                                      title={`Preview ${m.name}`}
+                                    >
+                                      <img
+                                        src={m.src}
+                                        alt={m.name}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                  ) : (
+                                    <span
+                                      key={m.id}
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] max-w-[180px] ${
+                                        darkMode
+                                          ? 'bg-slate-800 border-slate-700 text-slate-200'
+                                          : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                                      }`}
+                                    >
+                                      <Paperclip className="w-3 h-3 shrink-0 opacity-75" />
+                                      <span className="truncate">{m.name}</span>
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -3132,6 +4851,8 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                   />
                 </div>
               )}
+                </>
+              )}
             </section>
           );
         })}
@@ -3150,7 +4871,15 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               <button
                 key={refDoc.id}
                 type="button"
-                onClick={() => handleOpenDoc(refDoc.id)}
+                onMouseEnter={(e) =>
+                  handleLinkHoverStart(refDoc.id, e.currentTarget.getBoundingClientRect())
+                }
+                onMouseLeave={handleLinkHoverEnd}
+                onClick={(e) => {
+                  handleLinkHoverEnd();
+                  handleOpenDocOrSplit(refDoc.id, { split: e.ctrlKey || e.metaKey });
+                }}
+                title={`Open ${refDoc.title} · Ctrl+Click for Split View`}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
                   darkMode
                     ? 'bg-[#141926] border-[#253046] text-slate-200 hover:border-indigo-400/60 hover:text-white'
@@ -3205,7 +4934,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               className="py-1 pl-2 pr-0.5 flex items-center justify-end cursor-pointer group focus:outline-none"
             >
               <span
-                className={`block rounded-full transition-all duration-150 ${
+                className={`block rounded-full transition-colors transition-transform duration-150 ${
                   isPrimaryActive
                     ? darkMode
                       ? 'w-6 h-[3px] bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.7)]'
@@ -3454,6 +5183,516 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     );
   };
 
+  // 300ms Hover Preview Card for [[WikiLinks]] & Backlinks
+  const renderLinkPreviewCard = () => {
+    if (!linkPreview) return null;
+    const targetDoc = vaultDocs.find((d) => d.id === linkPreview.docId);
+    if (!targetDoc) return null;
+    const rawExcerpt = stripHtmlAndWiki(targetDoc.sections[0]?.summary || '');
+    const excerpt =
+      rawExcerpt.length > 160 ? `${rawExcerpt.slice(0, 157).trimEnd()}…` : rawExcerpt;
+    return (
+      <div
+        role="tooltip"
+        style={{ left: linkPreview.x, top: linkPreview.y }}
+        className={`fixed z-[80] w-[304px] rounded-xl border p-3 shadow-2xl pointer-events-none space-y-2 ${
+          darkMode
+            ? 'bg-[#111724] border-[#2d3b55] text-slate-100'
+            : 'bg-white border-slate-200 text-slate-900'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className={`text-[13px] font-semibold leading-tight truncate ${inkPrimary}`}>
+              {targetDoc.title}
+            </div>
+            <div className={`text-[10.5px] truncate ${inkMuted}`}>{targetDoc.fileName}</div>
+          </div>
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 border ${
+              targetDoc.properties.status === 'Locked'
+                ? darkMode
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : targetDoc.properties.status === 'Review'
+                  ? darkMode
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                  : darkMode
+                    ? 'bg-slate-800 text-slate-300 border-slate-700'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+            }`}
+          >
+            {targetDoc.properties.status}
+          </span>
+        </div>
+        <div className={`flex flex-wrap items-center gap-1.5 text-[10.5px] ${inkMuted}`}>
+          <span>{targetDoc.properties.owner}</span>
+          <span>·</span>
+          <span className="tabular-nums">{targetDoc.properties.version}</span>
+          <span>·</span>
+          <span>{targetDoc.properties.lastUpdated}</span>
+        </div>
+        {excerpt && (
+          <p className={`text-[12px] leading-snug line-clamp-3 ${inkBody}`}>{excerpt}</p>
+        )}
+        {!dockedMode && (
+          <div className={`pt-1 border-t text-[10.5px] ${hairline} ${inkMuted}`}>
+            Click to open · Ctrl+Click for Split View
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // /slash Quick Command Menu while editing
+  const renderSlashCommandMenu = () => {
+    if (!slashMenu || !isEditing || filteredSlashCommands.length === 0) return null;
+    return (
+      <div
+        role="listbox"
+        aria-label="Slash commands"
+        style={{ left: slashMenu.left, top: slashMenu.top }}
+        className={`fixed z-[85] w-[252px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 ${
+          darkMode
+            ? 'bg-[#111724] border-[#2d3b55] text-slate-100'
+            : 'bg-white border-slate-200 text-slate-900'
+        }`}
+      >
+        <div className={`px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider ${inkMuted}`}>
+          Quick Insert
+        </div>
+        {filteredSlashCommands.map((cmd, idx) => {
+          const active = idx === slashSelectedIdx;
+          return (
+            <button
+              key={cmd.id}
+              type="button"
+              role="option"
+              aria-selected={active}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleExecuteSlashCommand(cmd.id);
+              }}
+              onMouseEnter={() => setSlashSelectedIdx(idx)}
+              className={`w-full flex flex-col px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                active
+                  ? darkMode
+                    ? 'bg-indigo-500/25 text-white'
+                    : 'bg-indigo-50 text-indigo-950'
+                  : darkMode
+                    ? 'text-slate-200 hover:bg-slate-800'
+                    : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span className="text-[12px] font-semibold">{cmd.label}</span>
+              <span className={`text-[11px] ${inkMuted}`}>{cmd.desc}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // Global Full-Vault Search Box (used in Sidebar AND Docked Index)
+  const renderVaultSearchBox = (compact = false) => (
+    <div className="space-y-1.5">
+      <div className="relative">
+        <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+        <input
+          type="text"
+          value={vaultSearchQuery}
+          onChange={(e) => setVaultSearchQuery(e.target.value)}
+          placeholder="Search all vault docs..."
+          aria-label="Search Game Bible vault"
+          className={`w-full ${compact ? 'h-7 text-[11.5px]' : 'h-8 text-[12px]'} pl-7 pr-7 rounded-lg border outline-none transition-colors ${
+            darkMode
+              ? 'bg-[#0c0f16] border-[#253046] text-slate-100 placeholder:text-slate-400 focus:border-indigo-400'
+              : 'bg-white border-[#e5e7eb] text-slate-900 placeholder:text-slate-400 focus:border-indigo-500'
+          }`}
+        />
+        {vaultSearchQuery && (
+          <button
+            type="button"
+            onClick={() => setVaultSearchQuery('')}
+            aria-label="Clear vault search"
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {vaultSearchQuery.trim().length > 0 && (
+        <div
+          className={`rounded-lg border max-h-[200px] overflow-y-auto divide-y ${
+            darkMode
+              ? 'bg-[#0c0f16] border-[#253046] divide-[#1f2937]'
+              : 'bg-white border-slate-200 divide-slate-100'
+          }`}
+        >
+          {vaultSearchResults.length === 0 ? (
+            <div className={`px-2.5 py-2 text-[11.5px] ${inkMuted}`}>
+              No matches for “{vaultSearchQuery.trim()}”
+            </div>
+          ) : (
+            vaultSearchResults.map((res) => (
+              <button
+                key={res.id}
+                type="button"
+                onClick={() => handleSelectSearchResult(res)}
+                className={`w-full px-2.5 py-2 text-left space-y-0.5 transition-colors cursor-pointer ${
+                  darkMode ? 'hover:bg-slate-800/80' : 'hover:bg-indigo-50/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className={`text-[11.5px] font-semibold truncate ${inkPrimary}`}>
+                    {res.docTitle}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-medium shrink-0 ${
+                      darkMode ? 'bg-slate-800 text-indigo-300' : 'bg-indigo-50 text-indigo-700'
+                    }`}
+                  >
+                    {res.matchSource}
+                  </span>
+                </div>
+                <div className={`text-[10.5px] truncate ${inkSecondary}`}>{res.sectionTitle}</div>
+                <div className={`text-[11px] line-clamp-2 ${inkMuted}`}>{res.snippet}</div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  // Secondary Split View Pane (full-page mode only)
+  const renderSplitViewPane = () => {
+    if (dockedMode || !splitDocId || viewMode !== 'doc') return null;
+    const secondaryDoc = vaultDocs.find((d) => d.id === splitDocId) ?? vaultDocs[0];
+    if (!secondaryDoc) return null;
+
+    return (
+      <div
+        aria-label="Split view reference document"
+        className={`w-[44%] min-w-[280px] max-w-[560px] shrink-0 h-full border-l flex flex-col overflow-hidden ${docBg} ${hairline}`}
+      >
+        <div
+          className={`shrink-0 px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${sidebarBg}`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <Columns2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <select
+              aria-label="Split view document"
+              value={secondaryDoc.id}
+              onChange={(e) => setSplitDocId(e.target.value)}
+              className={`h-7 px-2 rounded-md border text-[12px] font-semibold min-w-0 flex-1 outline-none cursor-pointer dark:bg-slate-900 dark:text-slate-100 ${
+                darkMode
+                  ? 'bg-slate-900 border-[#253046] text-slate-100'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              {vaultDocs.map((d) => (
+                <option
+                  key={d.id}
+                  value={d.id}
+                  className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {d.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const prevPrimary = activeDoc.id;
+                handleOpenDoc(secondaryDoc.id);
+                setSplitDocId(prevPrimary);
+              }}
+              title="Swap with primary document"
+              className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                darkMode
+                  ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+              }`}
+            >
+              Swap
+            </button>
+            <button
+              type="button"
+              onClick={() => setSplitDocId(null)}
+              aria-label="Close split view"
+              title="Close split view"
+              className={`p-1 rounded-md transition-colors cursor-pointer ${
+                darkMode
+                  ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-900'
+              }`}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-5">
+          <div className={`pb-3 border-b ${hairline}`}>
+            <div className={`text-[11px] font-medium ${inkMuted}`}>{secondaryDoc.fileName}</div>
+            <h2 className={`mt-0.5 text-[20px] font-semibold tracking-[-0.02em] ${inkPrimary}`}>
+              {secondaryDoc.title}
+            </h2>
+            <div className={`mt-2 flex flex-wrap items-center gap-1.5 text-[11px] ${inkMuted}`}>
+              <span className={`px-1.5 py-0.5 rounded border ${wellBg}`}>
+                {secondaryDoc.properties.status}
+              </span>
+              <span className={`px-1.5 py-0.5 rounded border ${wellBg}`}>
+                {secondaryDoc.properties.owner}
+              </span>
+              <span className={`px-1.5 py-0.5 rounded border tabular-nums ${wellBg}`}>
+                {secondaryDoc.properties.version}
+              </span>
+            </div>
+          </div>
+
+          {secondaryDoc.sections.map((sec) => (
+            <div key={sec.id} className={`pb-4 border-b last:border-b-0 space-y-2.5 ${hairline}`}>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className={`text-[15px] font-semibold ${inkPrimary}`}>{sec.title}</h3>
+                {originBadge(sec.origin)}
+              </div>
+              <p className={`text-[13.5px] leading-[1.6] ${inkBody}`}>
+                {renderWikiLinkedContent(
+                  sanitizeInlineHtml(sec.summary),
+                  wikiDocRefs,
+                  handleOpenDocOrSplit,
+                  darkMode,
+                  handleLinkHoverStart,
+                  handleLinkHoverEnd
+                )}
+              </p>
+              {sec.callouts && sec.callouts.length > 0 && (
+                <div className="space-y-2">
+                  {sec.callouts.map((co) => (
+                    <div
+                      key={co.id}
+                      className={`rounded-lg border px-3 py-2 text-[12px] ${
+                        co.kind === 'locked-rule'
+                          ? darkMode
+                            ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-100'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                          : co.kind === 'open-question'
+                            ? darkMode
+                              ? 'bg-indigo-950/35 border-indigo-400/40 text-indigo-100'
+                              : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                            : darkMode
+                              ? 'bg-amber-950/30 border-amber-500/40 text-amber-100'
+                              : 'bg-amber-50 border-amber-200 text-amber-950'
+                      }`}
+                    >
+                      <div className="font-semibold">{co.title}</div>
+                      <div className="mt-0.5 opacity-90">{co.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {sec.bullets && sec.bullets.length > 0 && (
+                <ul className={`list-disc pl-5 space-y-1 text-[13px] ${inkBody}`}>
+                  {sec.bullets.map((b) => (
+                    <li key={b.id}>
+                      {b.lead && <strong className={`font-medium ${inkPrimary}`}>{b.lead} </strong>}
+                      {stripHtmlAndWiki(b.text)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {sec.figure && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openMediaLightbox({
+                      src: sec.figure!.src,
+                      title: sec.figure!.title,
+                      subtitle: sec.figure!.subtitle,
+                    })
+                  }
+                  className={`block w-full overflow-hidden rounded-lg border cursor-zoom-in ${imgFrameRing}`}
+                >
+                  <img
+                    src={sec.figure.src}
+                    alt={sec.figure.alt}
+                    className="w-full h-36 object-cover block"
+                  />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  // Context Menu items for sidebar docs, content sections, and concept map nodes
+  const contextMenuMeta = useMemo<{ title: string; items: ContextMenuItem[] }>(() => {
+    const target = contextMenu.state.target;
+    if (!target) return { title: '', items: [] };
+
+    const targetDoc = vaultDocs.find((d) => d.id === target.docId);
+    if (!targetDoc) return { title: '', items: [] };
+
+    if (target.kind === 'section') {
+      const targetSection = targetDoc.sections.find((s) => s.id === target.sectionId);
+      if (!targetSection) return { title: '', items: [] };
+      const items: ContextMenuItem[] = [
+        {
+          id: 'rename-sec',
+          label: 'Rename Section',
+          icon: <Pencil className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            setIsEditing(true);
+            setFocusedSectionId(targetSection.id);
+            setCollapsedSectionIds((prev) => ({ ...prev, [targetSection.id]: false }));
+          },
+        },
+        {
+          id: 'dup-sec',
+          label: 'Duplicate Section',
+          icon: <Copy className="w-3.5 h-3.5" />,
+          onSelect: () => handleDuplicateSection(targetDoc.id, targetSection.id),
+        },
+        ...(!dockedMode
+          ? [
+              {
+                id: 'split-sec',
+                label: 'Open in Split View',
+                icon: <Columns2 className="w-3.5 h-3.5" />,
+                onSelect: () => {
+                  setSplitDocId(targetDoc.id);
+                  setViewMode('doc');
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'copy-sec-link',
+          label: 'Copy Link',
+          icon: <Link2 className="w-3.5 h-3.5" />,
+          onSelect: () => handleCopyWikiLink(`${targetDoc.title}#${targetSection.title}`),
+        },
+        {
+          id: 'queue-sec-note',
+          label: 'Queue Note',
+          icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+          onSelect: () => handleQueueContextNote(targetDoc, targetSection),
+        },
+        {
+          id: 'delete-sec',
+          label: 'Delete Section',
+          icon: <Trash2 className="w-3.5 h-3.5" />,
+          danger: true,
+          dividerBefore: true,
+          disabled: targetDoc.sections.length <= 1,
+          onSelect: () => handleDeleteSection(targetDoc.id, targetSection.id),
+        },
+      ];
+      return { title: targetSection.title, items };
+    }
+
+    const items: ContextMenuItem[] = [
+      {
+        id: 'rename-doc',
+        label: 'Rename',
+        icon: <Pencil className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          setRenamingDocId(targetDoc.id);
+          setRenamingDocDraft(targetDoc.title);
+          if (dockedMode) setDockedIndexOpen(true);
+        },
+      },
+      {
+        id: 'dup-doc',
+        label: 'Duplicate',
+        icon: <Copy className="w-3.5 h-3.5" />,
+        onSelect: () => handleDuplicateDoc(targetDoc.id),
+      },
+      ...(!dockedMode
+        ? [
+            {
+              id: 'split-doc',
+              label: 'Open in Split View',
+              icon: <Columns2 className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setSplitDocId(targetDoc.id);
+                setViewMode('doc');
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'copy-doc-link',
+        label: 'Copy Link',
+        icon: <Link2 className="w-3.5 h-3.5" />,
+        onSelect: () => handleCopyWikiLink(targetDoc.title),
+      },
+      {
+        id: 'queue-doc-note',
+        label: 'Queue Note',
+        icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+        onSelect: () => handleQueueContextNote(targetDoc),
+      },
+      {
+        id: 'delete-doc',
+        label: 'Delete',
+        icon: <Trash2 className="w-3.5 h-3.5" />,
+        danger: true,
+        dividerBefore: true,
+        disabled: vaultDocs.length <= 1,
+        onSelect: () => handleDeleteDoc(targetDoc.id),
+      },
+    ];
+    return { title: targetDoc.title, items };
+  }, [
+    contextMenu.state.target,
+    vaultDocs,
+    dockedMode,
+    handleDuplicateSection,
+    handleCopyWikiLink,
+    handleQueueContextNote,
+    handleDeleteSection,
+    handleDuplicateDoc,
+    handleDeleteDoc,
+  ]);
+
+  const renderSharedOverlays = () => (
+    <>
+      {renderCiteOverlay()}
+      {renderLinkPreviewCard()}
+      {renderSlashCommandMenu()}
+      <StudioContextMenu
+        open={contextMenu.state.open}
+        x={contextMenu.state.x}
+        y={contextMenu.state.y}
+        items={contextMenuMeta.items}
+        title={contextMenuMeta.title}
+        onClose={contextMenu.closeMenu}
+        darkMode={darkMode}
+      />
+      {copyToast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-[95] px-3 py-1.5 rounded-lg border text-[12px] font-medium shadow-xl ${
+            darkMode
+              ? 'bg-slate-900 border-slate-700 text-slate-100'
+              : 'bg-[#111827] border-slate-800 text-white'
+          }`}
+        >
+          {copyToast}
+        </div>
+      )}
+    </>
+  );
+
   // =========================================================================
   // MODE A: Dockable Slide-Over Drawer Mode (dockedMode === true)
   // =========================================================================
@@ -3580,10 +5819,12 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
         {/* Toggleable Docked Vault & Outline Index */}
         {dockedIndexOpen && (
           <div
-            className={`shrink-0 border-b px-3.5 py-2.5 space-y-2.5 max-h-[240px] overflow-y-auto ${hairline} ${
+            className={`shrink-0 border-b px-3.5 py-2.5 space-y-2.5 max-h-[300px] overflow-y-auto ${hairline} ${
               darkMode ? 'bg-[#111724]' : 'bg-[#fafbfc]'
             }`}
           >
+            {renderVaultSearchBox(true)}
+
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <span className={`text-[10px] font-semibold uppercase tracking-wider ${inkMuted}`}>
@@ -3628,25 +5869,49 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                 </div>
               )}
               <div className="grid grid-cols-1 gap-0.5">
-                {vaultDocs.map((doc) => (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    onClick={() => handleOpenDoc(doc.id)}
-                    className={`w-full flex items-center justify-between px-2 py-1 rounded text-left text-[12px] cursor-pointer ${
-                      doc.id === activeDoc.id
-                        ? darkMode
-                          ? 'bg-indigo-500/20 text-white font-medium'
-                          : 'bg-indigo-50 text-indigo-800 font-medium'
-                        : darkMode
-                          ? 'text-slate-300 hover:bg-white/5'
-                          : 'text-slate-600 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <span className="truncate">{doc.title}</span>
-                    <span className={`text-[10px] shrink-0 ${inkMuted}`}>{doc.fileName}</span>
-                  </button>
-                ))}
+                {vaultDocs.map((doc) =>
+                  renamingDocId === doc.id ? (
+                    <div key={doc.id} className="flex items-center gap-1 px-1 py-0.5">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={renamingDocDraft}
+                        onChange={(e) => setRenamingDocDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleCommitRenameDoc(doc.id);
+                          if (e.key === 'Escape') setRenamingDocId(null);
+                        }}
+                        onBlur={() => handleCommitRenameDoc(doc.id)}
+                        className={`flex-1 min-w-0 h-7 px-2 rounded border text-[12px] outline-none ${
+                          darkMode
+                            ? 'bg-[#0c0f16] border-indigo-400 text-white'
+                            : 'bg-white border-indigo-500 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => handleOpenDoc(doc.id)}
+                      onContextMenu={(e) =>
+                        contextMenu.openMenu(e, { kind: 'doc', docId: doc.id })
+                      }
+                      className={`w-full flex items-center justify-between px-2 py-1 rounded text-left text-[12px] cursor-pointer ${
+                        doc.id === activeDoc.id
+                          ? darkMode
+                            ? 'bg-indigo-500/20 text-white font-medium'
+                            : 'bg-indigo-50 text-indigo-800 font-medium'
+                          : darkMode
+                            ? 'text-slate-300 hover:bg-white/5'
+                            : 'text-slate-600 hover:bg-slate-200/60'
+                      }`}
+                    >
+                      <span className="truncate">{doc.title}</span>
+                      <span className={`text-[10px] shrink-0 ${inkMuted}`}>{doc.fileName}</span>
+                    </button>
+                  )
+                )}
               </div>
             </div>
 
@@ -3726,14 +5991,18 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                 aria-label="Target Game Bible section"
                 value={noteSectionId}
                 onChange={(e) => setNoteSectionId(e.target.value)}
-                className={`h-7 px-2 rounded-md border text-[11.5px] font-medium max-w-[180px] outline-none cursor-pointer ${
+                className={`h-7 px-2 rounded-md border text-[11.5px] font-medium max-w-[180px] outline-none cursor-pointer dark:bg-slate-900 dark:text-slate-100 ${
                   darkMode
-                    ? 'bg-[#141926] border-[#253046] text-slate-100'
+                    ? 'bg-slate-900 border-[#253046] text-slate-100'
                     : 'bg-white border-slate-200 text-slate-800'
                 }`}
               >
                 {sections.map((item) => (
-                  <option key={item.id} value={item.id}>
+                  <option
+                    key={item.id}
+                    value={item.id}
+                    className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                  >
                     {item.title}
                   </option>
                 ))}
@@ -3817,7 +6086,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
         </form>
         )}
 
-        {renderCiteOverlay()}
+        {renderSharedOverlays()}
       </div>
     );
   }
@@ -3871,6 +6140,9 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
 
               <div className={`border-t mb-3 ${hairline}`} />
 
+              {/* Global Full-Vault Search */}
+              <div className="mb-3.5">{renderVaultSearchBox(false)}</div>
+
               {/* Obsidian-style Vault Documents List */}
               <div className="mb-4 space-y-1">
                 <div className="flex items-center justify-between px-2 pb-1">
@@ -3921,11 +6193,38 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                 <nav aria-label="Vault documents" className="space-y-0.5">
                   {vaultDocs.map((doc) => {
                     const isDocActive = doc.id === activeDoc.id;
+                    if (renamingDocId === doc.id) {
+                      return (
+                        <div key={doc.id} className="px-1 py-0.5">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={renamingDocDraft}
+                            onChange={(e) => setRenamingDocDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleCommitRenameDoc(doc.id);
+                              if (e.key === 'Escape') setRenamingDocId(null);
+                            }}
+                            onBlur={() => handleCommitRenameDoc(doc.id)}
+                            className={`w-full h-7 px-2 rounded border text-[12px] outline-none ${
+                              darkMode
+                                ? 'bg-[#0c0f16] border-indigo-400 text-white'
+                                : 'bg-white border-indigo-500 text-slate-900'
+                            }`}
+                          />
+                        </div>
+                      );
+                    }
                     return (
                       <button
                         key={doc.id}
                         type="button"
-                        onClick={() => handleOpenDoc(doc.id)}
+                        onClick={(e) =>
+                          handleOpenDocOrSplit(doc.id, { split: e.ctrlKey || e.metaKey })
+                        }
+                        onContextMenu={(e) =>
+                          contextMenu.openMenu(e, { kind: 'doc', docId: doc.id })
+                        }
                         className={`w-full flex items-center gap-2 text-left px-2.5 py-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer ${
                           isDocActive
                             ? darkMode
@@ -4038,15 +6337,19 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
           </button>
         )}
 
-        <main
-          ref={scrollContainerRef}
-          className={`flex-1 min-w-0 h-full overflow-y-auto overscroll-contain scroll-pt-6 ${docBg}`}
-        >
-          {renderFormattingToolbar()}
-          {renderDocumentArticle()}
-        </main>
+        <div className="relative flex-1 min-w-0 h-full flex overflow-hidden">
+          <main
+            ref={scrollContainerRef}
+            className={`flex-1 min-w-0 h-full overflow-y-auto overscroll-contain scroll-pt-6 ${docBg}`}
+          >
+            {renderFormattingToolbar()}
+            {renderDocumentArticle()}
+          </main>
 
-        {viewMode === 'doc' && renderJumpRail()}
+          {viewMode === 'doc' && renderJumpRail()}
+        </div>
+
+        {renderSplitViewPane()}
       </div>
 
       {/* Resize handle between Document and Collapsible AI Direction Chat Panel */}
@@ -4121,14 +6424,18 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                 aria-label="Target Game Bible section"
                 value={noteSectionId}
                 onChange={(e) => setNoteSectionId(e.target.value)}
-                className={`w-full h-9 px-2.5 rounded-lg border text-[12.5px] font-medium outline-none cursor-pointer transition-colors ${
+                className={`w-full h-9 px-2.5 rounded-lg border text-[12.5px] font-medium outline-none cursor-pointer transition-colors dark:bg-slate-900 dark:text-slate-100 ${
                   darkMode
-                    ? 'bg-[#141926] border-[#253046] text-[#f3f4f6] focus:border-indigo-400'
+                    ? 'bg-slate-900 border-[#253046] text-slate-100 focus:border-indigo-400'
                     : 'bg-white border-[#e5e7eb] text-[#111827] hover:border-slate-300 focus:border-indigo-500'
                 }`}
               >
                 {sections.map((item) => (
-                  <option key={item.id} value={item.id}>
+                  <option
+                    key={item.id}
+                    value={item.id}
+                    className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                  >
                     {item.title}
                   </option>
                 ))}
@@ -4302,7 +6609,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       </>
       )}
 
-      {renderCiteOverlay()}
+      {renderSharedOverlays()}
     </div>
   );
 };
