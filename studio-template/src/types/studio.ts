@@ -1,4 +1,6 @@
-export type GameId = 'last-lantern' | 'space-hoops';
+// `string & {}` keeps literal autocomplete while allowing additional game ids.
+// Record<GameId, T> resolves to the two literal keys plus a string index signature.
+export type GameId = 'last-lantern' | 'space-hoops' | (string & {});
 
 export type AssetOriginType =
   | 'playable-build'
@@ -238,6 +240,43 @@ export interface StoryNodeMediaItem {
   kind: 'image' | 'video' | 'file';
 }
 
+export type StoryNodeProdStatus = 'idea' | 'building' | 'in_game';
+
+export interface StoryEntityRef {
+  id: string;
+  kind: 'asset' | 'sound' | 'animation' | 'bible';
+  label: string;
+  previewUrl?: string;
+  audioPath?: string;
+}
+
+export interface StoryGroupZone {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  tone?: 'neutral' | 'indigo' | 'amber' | 'emerald' | 'rose';
+  collapsed?: boolean;
+}
+
+export interface BibleToStorySyncEntry {
+  nodeId: string;
+  title?: string;
+  summary?: string;
+  details?: string[];
+  updatedAt: string;
+}
+
+export type ReviewQueueAction =
+  | 'note'
+  | 'revert'
+  | 'rollback'
+  | 'approve'
+  | 'request-change'
+  | 'build-step';
+
 export interface SyncedStoryNodeEntry {
   nodeId: string;
   title: string;
@@ -249,6 +288,8 @@ export interface SyncedStoryNodeEntry {
   bibleDocTitle?: string;
   bibleSectionId?: string;
   bibleSectionTitle?: string;
+  prodStatus?: StoryNodeProdStatus;
+  entityRefs?: StoryEntityRef[];
   updatedAt: string;
 }
 
