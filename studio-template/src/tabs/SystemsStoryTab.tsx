@@ -6,7 +6,10 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   CornerDownRight,
+  ExternalLink,
   GripVertical,
   HeartPulse,
   Home,
@@ -20,6 +23,7 @@ import {
   OctagonX,
   PanelLeftClose,
   PanelLeftOpen,
+  Paperclip,
   Pencil,
   Play,
   Plus,
@@ -39,7 +43,13 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { GameId, GameProjectMeta, InlinePromptSegment } from '../types/studio';
+import type {
+  GameId,
+  GameProjectMeta,
+  InlinePromptSegment,
+  StoryNodeMediaItem,
+  SyncedStoryNodeEntry,
+} from '../types/studio';
 import type { StudioTab } from '../components/TopBar';
 import type { AttachedMedia } from '../components/FloatingPromptBox';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
@@ -61,6 +71,8 @@ interface SystemsStoryTabProps {
   darkMode: boolean;
   masterMuted: boolean;
   onAddToReviewQueue: AddToReviewQueueFn;
+  onOpenBibleSection?: (sectionId: string) => void;
+  onSyncNodeToBible?: (entry: SyncedStoryNodeEntry) => void;
 }
 
 type ActiveView = 'story' | 'mechanics';
@@ -177,6 +189,14 @@ interface StoryNode {
   tone: 'neutral' | 'amber' | 'emerald' | 'rose';
   title: string;
   subtitle: string;
+  summary: string;
+  details: string[];
+  media?: StoryNodeMediaItem[];
+  bibleDocSlug?: string;
+  bibleDocTitle?: string;
+  bibleSectionId?: string;
+  bibleSectionTitle?: string;
+  bibleExcerpt?: string;
   image: string;
   iconKey?: LoopIconKey;
   x: number;
@@ -318,6 +338,17 @@ const LAST_LANTERN_NODES: StoryNode[] = [
     tone: 'neutral',
     title: 'Opening · First Flame',
     subtitle: 'Lantern lit at dusk',
+    summary: 'Player lights the beacon and gets control within seconds with clear lane sightlines.',
+    details: [
+      'Brief dusk camera pan straight to the central lantern',
+      'Starting gold of 180 unlocks two quick build choices',
+      'First enemy telegraph appears on Emberfall Road',
+    ],
+    bibleDocSlug: 'overview',
+    bibleDocTitle: 'Overview & Core Loop',
+    bibleSectionId: 'sec-pitch',
+    bibleSectionTitle: 'Core Pitch & Loop',
+    bibleExcerpt: 'Defend the fading beacon through short escalating waves with readable placement and snappy combat.',
     image: '/assets/last-lantern/concept-keyframe.webp',
     x: 24,
     y: 32,
@@ -330,6 +361,17 @@ const LAST_LANTERN_NODES: StoryNode[] = [
     tone: 'neutral',
     title: 'Emberfall Road',
     subtitle: 'Four towers · Nights 1–3',
+    summary: 'Core build-and-defend loop balancing tower placement, firelight range, and gold pickups.',
+    details: [
+      'Place archers, barricades, and bombard cannons along 4 pads',
+      'Warm light zones buff nearby defenders and reveal raiders',
+      'Wave breaks give 8 seconds to upgrade or repair',
+    ],
+    bibleDocSlug: 'towers-upgrades',
+    bibleDocTitle: 'Towers & Upgrades',
+    bibleSectionId: 'sec-towers',
+    bibleSectionTitle: 'Core Loop & Towers',
+    bibleExcerpt: 'Four starter tower archetypes anchor the economy, keeping early choices fast and readable.',
     image: '/assets/last-lantern/map-painted.webp',
     x: 24,
     y: 288,
@@ -342,6 +384,17 @@ const LAST_LANTERN_NODES: StoryNode[] = [
     tone: 'amber',
     title: 'Snuffer Ambush',
     subtitle: 'Wave 5 lantern oil raid',
+    summary: 'Mid-run spike where Strawjack raiders leap toward the beacon to steal lantern oil.',
+    details: [
+      'Strawjack leaps after a clear audio + rim-flash telegraph',
+      'Oil stolen drops beacon light radius by 25% until reclaimed',
+      'Defeating the raider drops bonus ember shards',
+    ],
+    bibleDocSlug: 'cast-enemies',
+    bibleDocTitle: 'Cast & Enemies',
+    bibleSectionId: 'sec-cast',
+    bibleSectionTitle: 'Hero & Cast',
+    bibleExcerpt: 'Strawjack acts as the Wave 5 threat check, forcing players to watch flanks around the beacon.',
     image: '/assets/last-lantern/cutout-strawjack.webp',
     x: 288,
     y: 32,
@@ -354,6 +407,17 @@ const LAST_LANTERN_NODES: StoryNode[] = [
     tone: 'neutral',
     title: 'Marigold Vale',
     subtitle: 'Golden hour · Solar Spire',
+    summary: 'Lighting shifts to warm golden hour as long-range lanes and the Solar Spire come online.',
+    details: [
+      'Dusk transitions cleanly into golden hour at Wave 6',
+      'Solar Spire unlocks wide-area slow and burst synergy',
+      'Two flanking paths encourage crossfire coverage',
+    ],
+    bibleDocSlug: 'level1-audio',
+    bibleDocTitle: 'Level 1 & Audio',
+    bibleSectionId: 'sec-level1',
+    bibleSectionTitle: 'Level 1 Map & Audio',
+    bibleExcerpt: 'Golden-hour lighting shift signals escalation while reinforcing warm-versus-cool lane contrast.',
     image: '/assets/last-lantern/grade-marigold-after.webp',
     x: 288,
     y: 288,
@@ -366,6 +430,17 @@ const LAST_LANTERN_NODES: StoryNode[] = [
     tone: 'emerald',
     title: 'Dawn Restored',
     subtitle: 'Beacon survives Wave 10',
+    summary: 'Victory state celebrating surviving towers with a one-click jump to the next stage.',
+    details: [
+      'Spotlights surviving towers and highest-impact play',
+      'Shows remaining flame %, clears, and best streak',
+      'One-click continue straight into Marigold Vale',
+    ],
+    bibleDocSlug: 'overview',
+    bibleDocTitle: 'Overview & Core Loop',
+    bibleSectionId: 'sec-pitch',
+    bibleSectionTitle: 'Core Pitch & Loop',
+    bibleExcerpt: 'Fast, upbeat victory pacing rewards clutch saves and gets players right into the next challenge.',
     image: '/assets/last-lantern/hero.webp',
     x: 552,
     y: 32,
@@ -378,6 +453,17 @@ const LAST_LANTERN_NODES: StoryNode[] = [
     tone: 'rose',
     title: 'Beacon Extinguished',
     subtitle: 'Flame hits 0% · instant retry',
+    summary: 'Zero-friction retry flow that keeps the run momentum alive when the flame goes out.',
+    details: [
+      'Short hit-stop and dimming audio cue mark defeat',
+      'Shows what drained the final flame percentage',
+      'Instant Retry Wave button skips title screen entirely',
+    ],
+    bibleDocSlug: 'overview',
+    bibleDocTitle: 'Overview & Core Loop',
+    bibleSectionId: 'sec-pitch',
+    bibleSectionTitle: 'Core Pitch & Loop',
+    bibleExcerpt: 'Failures teach clearly in one glance and reset fast so live sessions never stall.',
     image: '/assets/last-lantern/layers-1-painting.webp',
     x: 552,
     y: 288,
@@ -393,6 +479,17 @@ const SPACE_HOOPS_NODES: StoryNode[] = [
     tone: 'neutral',
     title: 'Tunnel Walkout',
     subtitle: 'Cargo Bay hype intro',
+    summary: 'Short hype entrance introducing the Cargo Bay court and Mech #21 silhouette.',
+    details: [
+      'Low tracking shot beneath illuminated bay doors',
+      'Brief crowd hum and rim power-up cue',
+      'Any input skips cleanly to center tip-off',
+    ],
+    bibleDocSlug: 'arena-look',
+    bibleDocTitle: 'Arena & Look',
+    bibleSectionId: 'sec-sh-look',
+    bibleSectionTitle: 'Locked Art Style',
+    bibleExcerpt: 'High-contrast industrial hangar lights pop the glowing ball and player silhouettes on stream.',
     image: '/assets/space-hoops/court.jpg',
     x: 24,
     y: 32,
@@ -405,6 +502,17 @@ const SPACE_HOOPS_NODES: StoryNode[] = [
     tone: 'neutral',
     title: 'Rookie Scrimmage',
     subtitle: 'First to 11 · open court',
+    summary: 'Forgiving 1v1 opening match that teaches timing, steals, and green-zone releases fast.',
+    details: [
+      'Wide early green-zone window builds instant confidence',
+      'Clear court markers separate 2-point and 3-point arcs',
+      'Quick bounce reset after each basket',
+    ],
+    bibleDocSlug: 'overview',
+    bibleDocTitle: 'Overview & Rules',
+    bibleSectionId: 'sec-sh-pitch',
+    bibleSectionTitle: 'Core Pitch',
+    bibleExcerpt: 'Tight 1v1 arcade basketball loop designed for instant rallies and dramatic momentum swings.',
     image: '/assets/space-hoops/guard-views.webp',
     x: 24,
     y: 288,
@@ -417,6 +525,17 @@ const SPACE_HOOPS_NODES: StoryNode[] = [
     tone: 'amber',
     title: 'Mech #21 Challenge',
     subtitle: '7 pts · rim armor active',
+    summary: 'Escalation twist at 7 points where Mech #21 locks down the paint with armored blocks.',
+    details: [
+      'Heavy stomp audio + visor flash signal phase shift',
+      'Rewards fadeaways, pump fakes, and arc mastery',
+      'Charged dunks shatter temporary rim armor',
+    ],
+    bibleDocSlug: 'roster',
+    bibleDocTitle: 'Roster & Matchups',
+    bibleSectionId: 'sec-sh-roster',
+    bibleSectionTitle: 'Roster',
+    bibleExcerpt: 'Mech #21 serves as the signature rival matchup with bold visual tells and physical dunk duels.',
     image: '/assets/space-hoops/mech-views.webp',
     x: 288,
     y: 32,
@@ -429,6 +548,17 @@ const SPACE_HOOPS_NODES: StoryNode[] = [
     tone: 'neutral',
     title: 'Zero-G Overtime',
     subtitle: 'Low gravity · charged ball',
+    summary: 'High-flying tiebreaker where reduced gravity stretches airtime and charged shots.',
+    details: [
+      'Extended hang time amplifies power-dunk windows',
+      'Shot clock pulse builds under 3 seconds remaining',
+      'Plasma trail intensifies on consecutive makes',
+    ],
+    bibleDocSlug: 'mechanics',
+    bibleDocTitle: 'Mechanics & Feel',
+    bibleSectionId: 'sec-sh-mechanics',
+    bibleSectionTitle: 'Core Mechanics',
+    bibleExcerpt: 'Overtime tunes gravity and hit-stop upward to deliver unforgettable highlight finishes.',
     image: '/assets/space-hoops/fixes.jpg',
     x: 288,
     y: 288,
@@ -441,6 +571,17 @@ const SPACE_HOOPS_NODES: StoryNode[] = [
     tone: 'emerald',
     title: 'Orbital Crown',
     subtitle: 'Win by 2 · highlight reel',
+    summary: 'Celebration sequence replaying the winning basket from a crisp sideline angle.',
+    details: [
+      'Auto-replays final dunk or buzzer-beater shot',
+      'Displays rally length, blocks, and accuracy',
+      'Instant Next Rival or Rematch trigger',
+    ],
+    bibleDocSlug: 'specs',
+    bibleDocTitle: 'Specs & Rules',
+    bibleSectionId: 'sec-sh-specs',
+    bibleSectionTitle: 'Match Specs',
+    bibleExcerpt: 'Win-by-2 scoring and instant highlight replay close every match on a stream-worthy peak.',
     image: '/assets/space-hoops/ballskin_c.webp',
     x: 552,
     y: 32,
@@ -453,6 +594,17 @@ const SPACE_HOOPS_NODES: StoryNode[] = [
     tone: 'rose',
     title: 'Buzzer Rematch',
     subtitle: 'Instant rematch · zero wait',
+    summary: 'One-button jump right back to center court after a close buzzer defeat.',
+    details: [
+      'Highlights the deciding possession in 2 seconds',
+      'Single button restarts tip-off with zero menus',
+      'Preserves camera and volume settings',
+    ],
+    bibleDocSlug: 'specs',
+    bibleDocTitle: 'Specs & Rules',
+    bibleSectionId: 'sec-sh-specs',
+    bibleSectionTitle: 'Match Specs',
+    bibleExcerpt: 'Instant rematch keeps competitive tension high without dead lobby downtime.',
     image: '/assets/space-hoops/court.jpg',
     x: 552,
     y: 288,
@@ -807,6 +959,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
   darkMode,
   masterMuted,
   onAddToReviewQueue,
+  onOpenBibleSection,
+  onSyncNodeToBible,
 }) => {
   const [activeView, setActiveView] = useState<ActiveView>('story');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -838,6 +992,11 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     buildSegmentsForText('Adjust the loop steps, icons, or arrow flow here.')
   );
   const [visualPickerOpen, setVisualPickerOpen] = useState<boolean>(false);
+  const [expandedNodeId, setExpandedNodeId] = useState<string | null>(null);
+  const [stepContentOpen, setStepContentOpen] = useState<boolean>(true);
+  const [newDetailDraft, setNewDetailDraft] = useState<string>('');
+  const [peekDetailDraft, setPeekDetailDraft] = useState<string>('');
+  const [syncedNodeIds, setSyncedNodeIds] = useState<Record<string, boolean>>({});
   const [undoSnapshot, setUndoSnapshot] = useState<{
     nodes: StoryNode[];
     edges: StoryEdge[];
@@ -845,6 +1004,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
   } | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const nodeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const stepMediaInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaTargetNodeIdRef = useRef<string | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
 
   // Inline editing for newly added (or renamed) nodes & mechanics rules
@@ -944,6 +1105,10 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     setJustQueued(false);
     setLoopFeedbackOpen(false);
     setVisualPickerOpen(false);
+    setExpandedNodeId(null);
+    setNewDetailDraft('');
+    setPeekDetailDraft('');
+    setSyncedNodeIds({});
     setUndoSnapshot(null);
     setZoom(1);
     objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
@@ -980,14 +1145,18 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     return () => window.removeEventListener('keydown', onUndoKey);
   }, [undoSnapshot]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Close walkthrough or cancel pending edge connection on Esc
+  // Close walkthrough, inline node peek, or cancel pending edge connection on Esc
   useEffect(() => {
-    if (!playNodeId && !connectingFrom) return;
+    if (!playNodeId && !connectingFrom && !expandedNodeId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (connectingFrom) {
           setConnectingFrom(null);
           setHoveredTargetNodeId(null);
+          return;
+        }
+        if (expandedNodeId) {
+          setExpandedNodeId(null);
           return;
         }
         if (playNodeId) {
@@ -999,7 +1168,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [playNodeId, connectingFrom]);
+  }, [playNodeId, connectingFrom, expandedNodeId]);
 
   // Global mousemove / mouseup listeners for zoom-safe Story Node dragging (16px snap)
   useEffect(() => {
@@ -1170,6 +1339,85 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     setTimeout(() => setActivePieceKey((cur) => (cur === key ? null : cur)), 650);
   };
 
+    const emitBibleSync = (node: StoryNode) => {
+    onSyncNodeToBible?.({
+      nodeId: node.id,
+      title: node.title || 'Untitled Event',
+      kind: node.kind,
+      summary: node.summary,
+      details: node.details,
+      media: node.media ?? [],
+      bibleDocSlug: node.bibleDocSlug,
+      bibleDocTitle: node.bibleDocTitle,
+      bibleSectionId: node.bibleSectionId,
+      bibleSectionTitle: node.bibleSectionTitle,
+      updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    });
+    setSyncedNodeIds((prev) => ({ ...prev, [node.id]: true }));
+  };
+
+  const handleAddNodeDetail = (nodeId: string, overrideText?: string) => {
+    const text = (overrideText ?? newDetailDraft).trim();
+    if (!text) return;
+    const target = nodes.find((n) => n.id === nodeId);
+    if (!target) return;
+    const updated: StoryNode = { ...target, details: [...target.details, text] };
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+    if (overrideText !== undefined) setPeekDetailDraft('');
+    else setNewDetailDraft('');
+    emitBibleSync(updated);
+    showToast(`Synced to Game Bible (${updated.bibleDocTitle || 'Overview'})`);
+  };
+
+  const handleAddNodeMedia = (nodeId: string, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const target = nodes.find((n) => n.id === nodeId);
+    if (!target) return;
+    const added: StoryNodeMediaItem[] = Array.from(files).map((file, idx) => {
+      const url = URL.createObjectURL(file);
+      objectUrlsRef.current.push(url);
+      const kind: StoryNodeMediaItem['kind'] = file.type.startsWith('image/')
+        ? 'image'
+        : file.type.startsWith('video/')
+          ? 'video'
+          : 'file';
+      return {
+        id: `nm-${Date.now()}-${idx}`,
+        name: file.name,
+        src: url,
+        kind,
+      };
+    });
+    const updated: StoryNode = { ...target, media: [...(target.media ?? []), ...added] };
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+    emitBibleSync(updated);
+    showToast(`Added media & synced to Game Bible (${updated.bibleDocTitle || 'Overview'})`);
+  };
+
+  const handleRemoveNodeMedia = (nodeId: string, mediaId: string) => {
+    const target = nodes.find((n) => n.id === nodeId);
+    if (!target) return;
+    const updated: StoryNode = {
+      ...target,
+      media: (target.media ?? []).filter((m) => m.id !== mediaId),
+    };
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+    emitBibleSync(updated);
+    showToast(`Updated & synced to Game Bible (${updated.bibleDocTitle || 'Overview'})`);
+  };
+
+  const handleRemoveNodeDetail = (nodeId: string, idx: number) => {
+    const target = nodes.find((n) => n.id === nodeId);
+    if (!target) return;
+    const updated: StoryNode = {
+      ...target,
+      details: target.details.filter((_, i) => i !== idx),
+    };
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+    emitBibleSync(updated);
+    showToast(`Updated & synced to Game Bible (${updated.bibleDocTitle || 'Overview'})`);
+  };
+
   // Smart + Add: Zero Hardcoded Duplicates + Auto-Focused Inline Editing
   const handleAddItem = () => {
     const defaultScene =
@@ -1205,6 +1453,12 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
 
     const id = `custom-node-${Date.now()}`;
     const pos = findOpenNodePosition(nodes);
+    const defaultDocSlug = 'overview';
+    const defaultDocTitle =
+      activeGame === 'last-lantern' ? 'Overview & Core Loop' : 'Overview & Rules';
+    const defaultSecId = activeGame === 'last-lantern' ? 'sec-pitch' : 'sec-sh-pitch';
+    const defaultSecTitle =
+      activeGame === 'last-lantern' ? 'Core Pitch & Loop' : 'Core Pitch';
     const newNode: StoryNode = {
       id,
       kind: 'Event',
@@ -1212,6 +1466,13 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
       tone: 'amber',
       title: '',
       subtitle: 'Drag to position · Connect ports to link',
+      summary: 'New step added to the gameplay loop.',
+      details: ['Define what happens in this step'],
+      bibleDocSlug: defaultDocSlug,
+      bibleDocTitle: defaultDocTitle,
+      bibleSectionId: defaultSecId,
+      bibleSectionTitle: defaultSecTitle,
+      bibleExcerpt: 'Custom gameplay loop step synced live from Story & Rules.',
       image:
         activeGame === 'last-lantern'
           ? '/assets/last-lantern/concept-keyframe.webp'
@@ -1227,6 +1488,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     }));
     setSelectedNodeId(id);
     setEditingNodeId(id);
+    setNewDetailDraft('');
+    emitBibleSync(newNode);
   };
 
   const selectedNode = selectedNodeId
@@ -1403,11 +1666,14 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
       });
     } else if (activeView === 'story' && selectedNode) {
       const label = selectedNode.title || 'Untitled Story Event';
+      const bibleHint = selectedNode.bibleDocTitle
+        ? ` [Syncs with Game Bible: ${selectedNode.bibleDocTitle}]`
+        : '';
       onAddToReviewQueue({
         targetId: selectedNode.id,
         targetName: label,
         tab: 'systems' as StudioTab,
-        note: `[${label}] ${note}`,
+        note: `[${label}] ${note}${bibleHint}`,
         attachments:
           segAttachments.length > 0
             ? segAttachments
@@ -1627,6 +1893,20 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
 
   return (
     <div className={`h-full w-full flex overflow-hidden ${groundCls}`}>
+      <input
+        ref={stepMediaInputRef}
+        type="file"
+        accept="image/*,video/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const targetId = mediaTargetNodeIdRef.current;
+          if (targetId) {
+            handleAddNodeMedia(targetId, e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
       <style>{`
         @keyframes sys-hit-shake {
           0%, 100% { transform: translate3d(0, 0, 0); }
@@ -2368,6 +2648,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                         }
                         if (selectedNodeId !== node.id) {
                           setVisualPickerOpen(false);
+                          setNewDetailDraft('');
                         }
                         setLoopFeedbackOpen(false);
                         setSelectedNodeId(node.id);
@@ -2388,7 +2669,11 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                         height: `${NODE_H}px`,
                       }}
                       className={`group absolute rounded-xl border text-left flex flex-col select-none transition-all shadow-xs ${
-                        isDragging ? 'z-30 cursor-grabbing shadow-xl' : 'z-10 cursor-grab'
+                        isDragging
+                          ? 'z-30 cursor-grabbing shadow-xl'
+                          : expandedNodeId === node.id
+                            ? 'z-30 cursor-grab'
+                            : 'z-10 cursor-grab'
                       } ${!isNodeMatch ? 'opacity-25 saturate-50' : 'opacity-100'} ${
                         isConnectTarget
                           ? darkMode
@@ -2508,14 +2793,13 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                               );
                             }}
                             onBlur={() => {
+                              const finalTitle = node.title.trim() || 'Untitled Event';
+                              const updatedNode: StoryNode = { ...node, title: finalTitle };
                               setNodes((prev) =>
-                                prev.map((n) =>
-                                  n.id === node.id && !n.title.trim()
-                                    ? { ...n, title: 'Untitled Event' }
-                                    : n
-                                )
+                                prev.map((n) => (n.id === node.id ? updatedNode : n))
                               );
                               setEditingNodeId(null);
+                              emitBibleSync(updatedNode);
                             }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === 'Escape') {
@@ -2560,10 +2844,279 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                             </button>
                           </div>
                         )}
-                        <p className={`text-[11.5px] mt-0.5 truncate ${mutedCls}`}>
-                          {node.subtitle}
-                        </p>
+                        <div className="flex items-center justify-between gap-1.5 mt-0.5 min-w-0">
+                          <p className={`text-[11px] truncate ${mutedCls}`}>
+                            {node.subtitle}
+                          </p>
+                          <button
+                            type="button"
+                            data-node-action="expand"
+                            aria-expanded={expandedNodeId === node.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPeekDetailDraft('');
+                              setExpandedNodeId((cur) => (cur === node.id ? null : node.id));
+                            }}
+                            title="Unfold or retract step details without hiding other cards"
+                            className={`shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                              expandedNodeId === node.id
+                                ? darkMode
+                                  ? 'bg-sky-950/80 border-sky-500/70 text-sky-200'
+                                  : 'bg-sky-50 border-sky-300 text-sky-900'
+                                : darkMode
+                                  ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                  : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                            }`}
+                          >
+                            {node.bibleSectionId && (
+                              <BookOpen className="w-2.5 h-2.5 opacity-80 shrink-0" />
+                            )}
+                            <span>
+                              {expandedNodeId === node.id
+                                ? 'Hide'
+                                : `Details (${node.details.length + (node.media?.length ?? 0)})`}
+                            </span>
+                            {expandedNodeId === node.id ? (
+                              <ChevronUp className="w-2.5 h-2.5 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-2.5 h-2.5 shrink-0" />
+                            )}
+                          </button>
+                        </div>
                       </div>
+
+                      {/* Non-blocking Floating Step Peek (never moves or hides sibling nodes) */}
+                      {expandedNodeId === node.id && (
+                        <div
+                          role="dialog"
+                          aria-label={`Details for ${node.title || 'event'}`}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            handleAddNodeMedia(node.id, e.dataTransfer.files);
+                          }}
+                          className={`absolute z-40 w-[296px] rounded-xl border shadow-2xl p-3 space-y-2.5 cursor-default ${
+                            node.y + NODE_H + 290 > boardHeight
+                              ? 'bottom-[calc(100%+8px)]'
+                              : 'top-[calc(100%+8px)]'
+                          } ${node.x + 296 > boardWidth ? 'right-0' : 'left-0'} ${
+                            darkMode
+                              ? 'bg-slate-900 border-slate-600 text-slate-100'
+                              : 'bg-white border-[#d1d5db] text-[#111827]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[12.5px] font-semibold truncate">
+                                {node.title || 'Untitled Event'}
+                              </div>
+                              <p className={`text-[11.5px] leading-snug mt-0.5 ${mutedCls}`}>
+                                {node.summary}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedNodeId(null)}
+                              aria-label="Retract details"
+                              title="Retract details"
+                              className={`p-0.5 rounded cursor-pointer shrink-0 ${
+                                darkMode
+                                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                  : 'text-[#6b7280] hover:text-[#111827] hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {node.details.length > 0 && (
+                            <ul
+                              className={`max-h-[120px] overflow-y-auto space-y-1 text-[11.5px] leading-snug ${
+                                darkMode ? 'text-slate-200' : 'text-[#374151]'
+                              }`}
+                            >
+                              {node.details.map((item, idx) => (
+                                <li
+                                  key={`${node.id}-peek-${idx}`}
+                                  className="flex items-start gap-1.5"
+                                >
+                                  <span className="mt-1.5 w-1 h-1 rounded-full bg-current opacity-55 shrink-0" />
+                                  <span className="flex-1 min-w-0">{item}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveNodeDetail(node.id, idx)}
+                                    aria-label={`Remove note ${idx + 1}`}
+                                    className="opacity-50 hover:opacity-100 cursor-pointer shrink-0 p-0.5"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {node.media && node.media.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {node.media.map((m) => (
+                                <div key={m.id} className="relative group/media">
+                                  {m.kind === 'image' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openMediaLightbox({
+                                          src: m.src,
+                                          title: m.name,
+                                          subtitle: node.title || 'Story Event',
+                                        })
+                                      }
+                                      className="w-14 h-11 rounded-md overflow-hidden border border-black/10 block cursor-zoom-in"
+                                      title={`Preview ${m.name}`}
+                                    >
+                                      <img
+                                        src={m.src}
+                                        alt={m.name}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10.5px] max-w-[140px] ${
+                                        darkMode
+                                          ? 'bg-slate-800 border-slate-700 text-slate-200'
+                                          : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                                      }`}
+                                    >
+                                      <Paperclip className="w-2.5 h-2.5 shrink-0" />
+                                      <span className="truncate">{m.name}</span>
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveNodeMedia(node.id, m.id)}
+                                    aria-label={`Remove ${m.name}`}
+                                    className="absolute -top-1 -right-1 p-0.5 rounded-full bg-slate-900 text-white border border-white/30 opacity-0 group-hover/media:opacity-100 cursor-pointer"
+                                  >
+                                    <X className="w-2 h-2" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Quick manual add: text note OR image/file directly inside peek */}
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              value={peekDetailDraft}
+                              onChange={(e) => setPeekDetailDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddNodeDetail(node.id, peekDetailDraft);
+                                }
+                              }}
+                              placeholder="Add text note..."
+                              aria-label="Add text note to this card"
+                              className={`flex-1 min-w-0 rounded-md border px-2 py-1 text-[11px] outline-none ${
+                                darkMode
+                                  ? 'bg-slate-950 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
+                                  : 'bg-white border-[#d1d5db] text-[#111827] placeholder:text-[#6b7280] focus:border-[#111827]'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAddNodeDetail(node.id, peekDetailDraft)}
+                              disabled={!peekDetailDraft.trim()}
+                              aria-label="Add text note"
+                              title="Add text note"
+                              className={`p-1.5 rounded-md border cursor-pointer disabled:opacity-40 shrink-0 ${
+                                darkMode
+                                  ? 'bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700'
+                                  : 'bg-white border-[#d1d5db] text-[#111827] hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                mediaTargetNodeIdRef.current = node.id;
+                                stepMediaInputRef.current?.click();
+                              }}
+                              aria-label="Add image or file"
+                              title="Add image or file"
+                              className={`p-1.5 rounded-md border cursor-pointer shrink-0 ${
+                                darkMode
+                                  ? 'bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700'
+                                  : 'bg-white border-[#d1d5db] text-[#111827] hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <ImageIcon className="w-3 h-3" />
+                            </button>
+                          </div>
+
+                          {node.bibleSectionId && (
+                            <div
+                              className={`rounded-lg border px-2 py-1.5 flex items-center justify-between gap-2 text-[11px] ${
+                                darkMode
+                                  ? 'bg-slate-950/70 border-slate-700 text-slate-200'
+                                  : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                <BookOpen className="w-3 h-3 text-emerald-500 shrink-0" />
+                                <span className="truncate">
+                                  {node.bibleDocTitle} · {node.bibleSectionTitle}
+                                </span>
+                              </span>
+                              {onOpenBibleSection && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenBibleSection(node.bibleSectionId!)}
+                                  className="shrink-0 inline-flex items-center gap-0.5 text-sky-600 dark:text-sky-400 font-semibold hover:underline cursor-pointer"
+                                >
+                                  <span>Open Bible</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLoopFeedbackOpen(false);
+                                setSelectedNodeId(node.id);
+                                setStepContentOpen(true);
+                                setNewDetailDraft('');
+                                setExpandedNodeId(null);
+                              }}
+                              className={`flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer transition-colors ${
+                                darkMode
+                                  ? 'bg-slate-800 border-slate-600 text-white hover:bg-slate-700'
+                                  : 'bg-[#f8f9fb] border-[#d1d5db] text-[#111827] hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <span>Edit in panel</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedNodeId(null)}
+                              className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer transition-colors ${
+                                darkMode
+                                  ? 'border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
+                                  : 'border-[#e5e7eb] text-[#4b5563] hover:bg-[#f3f4f6] hover:text-[#111827]'
+                              }`}
+                            >
+                              <ChevronUp className="w-3 h-3" />
+                              <span>Hide</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Subtle 12px Hover Connection Port: Right Edge */}
                       <button
@@ -3351,6 +3904,249 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                               );
                             })}
                           </div>
+                        </div>
+                      )}
+
+                      {/* Collapsible Editable Step Content + Manual Media + Two-Way Synced Game Bible Link */}
+                      <div
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          handleAddNodeMedia(selectedNode.id, e.dataTransfer.files);
+                        }}
+                        className={`rounded-lg border p-2.5 space-y-2 ${
+                          darkMode
+                            ? 'bg-slate-950/60 border-slate-700/90'
+                            : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setStepContentOpen((v) => !v)}
+                            aria-expanded={stepContentOpen}
+                            className={`inline-flex items-center gap-1 text-[11.5px] font-semibold cursor-pointer ${
+                              darkMode ? 'text-slate-100 hover:text-white' : 'text-[#111827]'
+                            }`}
+                          >
+                            {stepContentOpen ? (
+                              <ChevronUp className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                            )}
+                            <span>
+                              Inside this step
+                              {!stepContentOpen
+                                ? ` (${selectedNode.details.length + (selectedNode.media?.length ?? 0)})`
+                                : ''}
+                            </span>
+                          </button>
+                          {(selectedNode.bibleSectionId || syncedNodeIds[selectedNode.id]) && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                                darkMode
+                                  ? 'bg-emerald-950/70 border border-emerald-500/40 text-emerald-300'
+                                  : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                              }`}
+                            >
+                              <Check className="w-2.5 h-2.5" />
+                              <span>Synced with Bible</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {stepContentOpen && (
+                          <>
+                            <textarea
+                              rows={2}
+                              value={selectedNode.summary}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setNodes((prev) =>
+                                  prev.map((n) =>
+                                    n.id === selectedNode.id ? { ...n, summary: val } : n
+                                  )
+                                );
+                              }}
+                              onBlur={() => emitBibleSync(selectedNode)}
+                              placeholder="Short summary of what happens in this step..."
+                              aria-label="Step summary"
+                              className={`w-full rounded-md border px-2 py-1 text-[11.5px] leading-snug resize-none outline-none ${
+                                darkMode
+                                  ? 'bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
+                                  : 'bg-white border-[#d1d5db] text-[#111827] placeholder:text-[#6b7280] focus:border-[#111827]'
+                              }`}
+                            />
+
+                            {selectedNode.details.length > 0 && (
+                              <ul className="space-y-1">
+                                {selectedNode.details.map((item, idx) => (
+                                  <li
+                                    key={`${selectedNode.id}-detail-${idx}`}
+                                    className={`flex items-start gap-1.5 text-[11.5px] leading-snug ${
+                                      darkMode ? 'text-slate-200' : 'text-[#374151]'
+                                    }`}
+                                  >
+                                    <span className="mt-1.5 w-1 h-1 rounded-full bg-current opacity-55 shrink-0" />
+                                    <span className="flex-1 min-w-0">{item}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveNodeDetail(selectedNode.id, idx)}
+                                      aria-label={`Remove detail ${idx + 1}`}
+                                      className="opacity-55 hover:opacity-100 cursor-pointer shrink-0 p-0.5"
+                                    >
+                                      <X className="w-2.5 h-2.5" />
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {selectedNode.media && selectedNode.media.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedNode.media.map((m) => (
+                                  <div key={m.id} className="relative group/insp-media">
+                                    {m.kind === 'image' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openMediaLightbox({
+                                            src: m.src,
+                                            title: m.name,
+                                            subtitle: selectedNode.title || 'Story Event',
+                                          })
+                                        }
+                                        className="w-16 h-12 rounded-md overflow-hidden border border-black/10 block cursor-zoom-in"
+                                        title={`Preview ${m.name}`}
+                                      >
+                                        <img
+                                          src={m.src}
+                                          alt={m.name}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      </button>
+                                    ) : (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10.5px] max-w-[160px] ${
+                                          darkMode
+                                            ? 'bg-slate-800 border-slate-700 text-slate-200'
+                                            : 'bg-white border-[#e5e7eb] text-[#374151]'
+                                        }`}
+                                      >
+                                        <Paperclip className="w-3 h-3 shrink-0" />
+                                        <span className="truncate">{m.name}</span>
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveNodeMedia(selectedNode.id, m.id)}
+                                      aria-label={`Remove ${m.name}`}
+                                      className="absolute -top-1 -right-1 p-0.5 rounded-full bg-slate-900 text-white border border-white/30 opacity-0 group-hover/insp-media:opacity-100 cursor-pointer"
+                                    >
+                                      <X className="w-2 h-2" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                value={newDetailDraft}
+                                onChange={(e) => setNewDetailDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddNodeDetail(selectedNode.id);
+                                  }
+                                }}
+                                placeholder="Add step detail or rule..."
+                                aria-label="Add step detail or rule"
+                                className={`flex-1 min-w-0 rounded-md border px-2 py-1 text-[11.5px] outline-none ${
+                                  darkMode
+                                    ? 'bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
+                                    : 'bg-white border-[#d1d5db] text-[#111827] placeholder:text-[#6b7280] focus:border-[#111827]'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleAddNodeDetail(selectedNode.id)}
+                                disabled={!newDetailDraft.trim()}
+                                aria-label="Add detail"
+                                className={`p-1.5 rounded-md border cursor-pointer disabled:opacity-40 shrink-0 ${
+                                  darkMode
+                                    ? 'bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700'
+                                    : 'bg-white border-[#d1d5db] text-[#111827] hover:bg-[#f3f4f6]'
+                                }`}
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                mediaTargetNodeIdRef.current = selectedNode.id;
+                                stepMediaInputRef.current?.click();
+                              }}
+                              className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-dashed text-[11px] font-medium cursor-pointer transition-colors ${
+                                darkMode
+                                  ? 'border-slate-600 bg-slate-900/70 text-slate-200 hover:border-sky-400 hover:text-white'
+                                  : 'border-[#cbd5e1] bg-white text-[#374151] hover:border-[#111827] hover:text-[#111827]'
+                              }`}
+                            >
+                              <Upload className="w-3 h-3 shrink-0" />
+                              <span>Add image / file (or drop here)</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {selectedNode.bibleSectionId && (
+                        <div
+                          className={`rounded-lg border p-2.5 space-y-1.5 ${
+                            darkMode
+                              ? 'bg-sky-950/25 border-sky-500/35'
+                              : 'bg-sky-50/70 border-sky-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold min-w-0 truncate ${
+                                darkMode ? 'text-sky-200' : 'text-sky-950'
+                              }`}
+                            >
+                              <BookOpen className="w-3 h-3 shrink-0" />
+                              <span className="truncate">
+                                From Game Bible · {selectedNode.bibleDocTitle} /{' '}
+                                {selectedNode.bibleSectionTitle}
+                              </span>
+                            </span>
+                          </div>
+                          {selectedNode.bibleExcerpt && (
+                            <p
+                              className={`text-[11.5px] leading-snug ${
+                                darkMode ? 'text-slate-200' : 'text-[#374151]'
+                              }`}
+                            >
+                              {selectedNode.bibleExcerpt}
+                            </p>
+                          )}
+                          {onOpenBibleSection && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBibleSection(selectedNode.bibleSectionId!)}
+                              className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11.5px] font-medium cursor-pointer transition-colors ${
+                                darkMode
+                                  ? 'bg-slate-900 border-sky-500/50 text-sky-200 hover:bg-slate-800'
+                                  : 'bg-white border-sky-300 text-sky-900 hover:bg-sky-50'
+                              }`}
+                            >
+                              <BookOpen className="w-3 h-3 shrink-0" />
+                              <span>Open in Bible Drawer</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

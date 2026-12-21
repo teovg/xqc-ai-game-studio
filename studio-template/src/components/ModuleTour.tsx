@@ -120,9 +120,9 @@ const MODULE_TOURS: Partial<Record<StudioTab, { moduleTitle: string; steps: Tour
           'Swap any node between a real game screenshot or a clean icon — no MS Paint needed. Switch arrow style (Clean / Straight / Curved) and weight (Normal / Bold / Huge), drag nodes freely while arrows stay locked on, hit Arrange Loop or Fit All, and use Undo-safe Clear anytime.',
       },
       {
-        title: 'Refine by voice or right inline on the loop',
+        title: 'Unfold card details & stay synced with Game Bible',
         description:
-          'Dictate your loop in Codex to update cards live, click any card or hit Loop Feedback to queue notes and screenshots right here, or switch to Mechanics & Hit-Juice to test When → Then feel with audio.',
+          'Click Details ▾ on any card to peek inside without hiding other nodes, or click a card to edit steps in the right panel — every edit syncs straight into Game Bible (Open in Bible Drawer ↗). Dictate in Codex or hit Loop Feedback anytime, and test When → Then hit-juice feel live.',
       },
     ],
   },

@@ -231,6 +231,27 @@ export interface SoundAssetItem {
   whereUsed: string;
 }
 
+export interface StoryNodeMediaItem {
+  id: string;
+  name: string;
+  src: string;
+  kind: 'image' | 'video' | 'file';
+}
+
+export interface SyncedStoryNodeEntry {
+  nodeId: string;
+  title: string;
+  kind: string;
+  summary: string;
+  details: string[];
+  media?: StoryNodeMediaItem[];
+  bibleDocSlug?: string;
+  bibleDocTitle?: string;
+  bibleSectionId?: string;
+  bibleSectionTitle?: string;
+  updatedAt: string;
+}
+
 export interface StudioSimulationDataset {
   projects: GameProjectMeta[];
   tasks: KanbanTask[];

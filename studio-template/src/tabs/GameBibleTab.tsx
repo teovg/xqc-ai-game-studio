@@ -36,6 +36,7 @@ import type {
   GameId,
   InlinePromptSegment,
   StudioSimulationDataset,
+  SyncedStoryNodeEntry,
 } from '../types/studio';
 import type { StudioTab } from '../components/TopBar';
 import { ResizeHandle } from '../components/ResizeHandle';
@@ -61,6 +62,7 @@ export interface GameBibleTabProps {
   onExpandFullPage?: () => void;
   onCloseDocked?: () => void;
   highlightSectionId?: string | null;
+  syncedStoryNodes?: SyncedStoryNodeEntry[];
 }
 
 interface BibleBullet {
@@ -787,6 +789,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
   onExpandFullPage,
   onCloseDocked,
   highlightSectionId,
+  syncedStoryNodes = [],
 }) => {
   const hideCanvasLink = currentTab === 'canvas';
 
@@ -2734,6 +2737,122 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                   )}
                 </div>
               )}
+
+              {/* Live Two-Way Synced Items from Story & Rules */}
+              {(() => {
+                const defaultOverviewSecId =
+                  activeGame === 'last-lantern' ? 'sec-pitch' : 'sec-sh-pitch';
+                const sectionSyncedNodes = syncedStoryNodes.filter(
+                  (entry) => (entry.bibleSectionId || defaultOverviewSecId) === section.id
+                );
+                if (sectionSyncedNodes.length === 0) return null;
+                return (
+                  <div
+                    className={`mt-4 rounded-xl border p-3.5 space-y-2.5 ${
+                      darkMode
+                        ? 'bg-emerald-950/20 border-emerald-500/35'
+                        : 'bg-emerald-50/60 border-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-[12px] font-semibold ${
+                          darkMode ? 'text-emerald-300' : 'text-emerald-800'
+                        }`}
+                      >
+                        Synced from Story &amp; Rules
+                      </span>
+                      <span className={`text-[11px] tabular-nums ${inkMuted}`}>
+                        {sectionSyncedNodes.length}{' '}
+                        {sectionSyncedNodes.length === 1 ? 'loop step' : 'loop steps'}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {sectionSyncedNodes.map((entry) => (
+                        <div
+                          key={entry.nodeId}
+                          className={`rounded-lg border p-2.5 space-y-1.5 ${
+                            darkMode
+                              ? 'bg-slate-900/80 border-slate-700/80'
+                              : 'bg-white border-emerald-200/80'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`text-[13px] font-semibold truncate ${inkPrimary}`}>
+                                {entry.title}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                                  darkMode
+                                    ? 'bg-slate-800 text-slate-200 border border-slate-700'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {entry.kind}
+                              </span>
+                            </div>
+                            <span className={`text-[10.5px] tabular-nums shrink-0 ${inkMuted}`}>
+                              {entry.updatedAt}
+                            </span>
+                          </div>
+                          {entry.summary && (
+                            <p className={`text-[12.5px] leading-snug ${inkBody}`}>
+                              {entry.summary}
+                            </p>
+                          )}
+                          {entry.details.length > 0 && (
+                            <ul className={`list-disc pl-4 space-y-0.5 text-[12px] ${inkBody}`}>
+                              {entry.details.map((d, i) => (
+                                <li key={`${entry.nodeId}-d-${i}`}>{d}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {entry.media && entry.media.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {entry.media.map((m) =>
+                                m.kind === 'image' ? (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() =>
+                                      openMediaLightbox({
+                                        src: m.src,
+                                        title: m.name,
+                                        subtitle: entry.title,
+                                      })
+                                    }
+                                    className="w-16 h-12 rounded-md overflow-hidden border border-black/10 cursor-zoom-in shrink-0"
+                                    title={`Preview ${m.name}`}
+                                  >
+                                    <img
+                                      src={m.src}
+                                      alt={m.name}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </button>
+                                ) : (
+                                  <span
+                                    key={m.id}
+                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] max-w-[180px] ${
+                                      darkMode
+                                        ? 'bg-slate-800 border-slate-700 text-slate-200'
+                                        : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                                    }`}
+                                  >
+                                    <Paperclip className="w-3 h-3 shrink-0 opacity-75" />
+                                    <span className="truncate">{m.name}</span>
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Structured Spec / Tuning Table */}
               {section.table && (

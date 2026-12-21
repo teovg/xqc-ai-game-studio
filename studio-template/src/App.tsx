@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { RotateCcw, X } from 'lucide-react';
-import type { GalleryAssetItem, GameId, InlinePromptSegment } from './types/studio';
+import type {
+  GalleryAssetItem,
+  GameId,
+  InlinePromptSegment,
+  SyncedStoryNodeEntry,
+} from './types/studio';
 import {
   getNormalizedStudioData,
   getInitialReviewQueue,
@@ -178,6 +183,27 @@ export default function App() {
   });
   const [activeBatch] = useState<ActiveBatchItem[]>(() => getInitialActiveBatch());
   const [sentHistory, setSentHistory] = useState<SentQueueRecord[]>(() => getInitialSentHistory());
+  const [syncedStoryNodesByGame, setSyncedStoryNodesByGame] = useState<
+    Record<GameId, SyncedStoryNodeEntry[]>
+  >({
+    'last-lantern': [],
+    'space-hoops': [],
+  });
+
+  const handleSyncStoryNodeToBible = useCallback(
+    (entry: SyncedStoryNodeEntry) => {
+      setSyncedStoryNodesByGame((prev) => {
+        const current = prev[activeGame] ?? [];
+        const idx = current.findIndex((item) => item.nodeId === entry.nodeId);
+        const next =
+          idx >= 0
+            ? current.map((item, i) => (i === idx ? entry : item))
+            : [...current, entry];
+        return { ...prev, [activeGame]: next };
+      });
+    },
+    [activeGame]
+  );
 
   const activeProject = useMemo(
     () => dataset.projects.find((p) => p.id === activeGame) ?? dataset.projects[0],
@@ -738,6 +764,7 @@ export default function App() {
             }}
             onAddToReviewQueue={handleAddToReviewQueue}
             highlightSectionId={highlightId}
+            syncedStoryNodes={syncedStoryNodesByGame[activeGame] ?? []}
           />
         )}
 
@@ -795,6 +822,12 @@ export default function App() {
             darkMode={darkMode}
             masterMuted={masterMuted}
             onAddToReviewQueue={handleAddToReviewQueue}
+            onOpenBibleSection={(sectionId) => {
+              setQueueDrawerOpen(false);
+              setHighlightId(sectionId);
+              setBibleDrawerOpen(true);
+            }}
+            onSyncNodeToBible={handleSyncStoryNodeToBible}
           />
         )}
 
@@ -873,6 +906,7 @@ export default function App() {
                 }}
                 onAddToReviewQueue={handleAddToReviewQueue}
                 highlightSectionId={highlightId}
+                syncedStoryNodes={syncedStoryNodesByGame[activeGame] ?? []}
               />
             </div>
           </div>

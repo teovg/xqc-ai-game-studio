@@ -51,7 +51,7 @@ Codex builds **`OPEN_STUDIO`** once on your PC and connects every game to it in 
 
 <p align="center">
   <img src="docs/studio-systems-story.png" alt="Editable Story and Rules Flow with draggable nodes, ports, and Hit-Juice preview" width="100%" /><br/>
-  <sub><strong>Story &amp; Rules</strong> — Visual gameplay loops with bold attached arrows (<code>Clean / Straight / Curved</code> + <code>Bold / Huge</code>), zoom-to-fit, uniform icons/screenshots, Undo-safe clear, and inline loop feedback (replacing MS Paint / Obsidian / Excalidraw), plus <strong>When → Then</strong> hit-juice testing.</sub>
+  <sub><strong>Story &amp; Rules</strong> — Visual gameplay loops with bold attached arrows (<code>Clean / Straight / Curved</code> + <code>Bold / Huge</code>), zoom-to-fit, non-blocking expandable node details (<strong>Details ▾</strong>) synced two-way with <strong>Game Bible</strong>, Undo-safe clear, and inline loop feedback (replacing MS Paint / Obsidian / Excalidraw), plus <strong>When → Then</strong> hit-juice testing.</sub>
 </p>
 
 <p align="center">

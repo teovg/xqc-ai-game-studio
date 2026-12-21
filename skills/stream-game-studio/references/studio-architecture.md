@@ -33,7 +33,7 @@ Install once into `~/.stream-game-studio/app/` by copying `studio-template/` fro
 | Tasks / Floor | `.studio/tasks.json` + SSE | Live subagent tasks, timers, Before/After proof, worker states |
 | Queue / Playtest | `review-queue.json`, `live-tweaks.json`, `last-session.json`, `last-crash.log` | Atomic writes (NTFS retry) + `projectId` guard |
 | Sounds Lab | `.studio/previews/audio/*` | Music, SFX, ambience, voice audition, mix, A/B, feedback tags |
-| UI / Story & Loop / Mocap | `.studio/ui-screens.json`, `.studio/story-rules.json`, `.studio/animations.json` + SSE | Real screenshots, HUD tree, visual gameplay-loop cards (iconKey/screenshot, bold attached arrows, routing/zoom, inline node & whole-loop feedback queued under `tab: "systems"`), dialogue/rules, webcam/`GNM`/dual-angle rig takes — 100% data-driven, zero hardcoded TSX demos |
+| UI / Story & Loop / Mocap | `.studio/ui-screens.json`, `.studio/story-rules.json`, `.studio/animations.json` + SSE | Real screenshots, HUD tree, visual gameplay-loop cards (`iconKey`/screenshot, `summary`, editable `details[]`, `bibleDocSlug`/`bibleSectionId` + live two-way sync with `docs/game-bible/*.md`, bold attached arrows, routing/zoom, inline node & whole-loop feedback queued under `tab: "systems"`), dialogue/rules, webcam/`GNM`/dual-angle rig takes — 100% data-driven, zero hardcoded TSX demos |
 | `PLAY_GAME` | `play-wrapper.mjs` + `.studio/last-crash.log` | Borderless launch, scrubbed crash log, Build Status pill |
 
 ### No-Flash Launchers & Crash Shield
@@ -82,7 +82,7 @@ Retry Windows NTFS atomic renames 3–5× (25–50 ms backoff) on `EPERM`/`EACCE
 | `.studio/tasks.json` | Codex/bridge | Live Kanban tasks, subagent steps, timers, Before/After proof |
 | `.studio/canvas.json` | Studio+Codex | `{ boards: [{ id, name, nodes[], edges[], strokes[], camera? }] }`; merge by `boardId`/`nodeId` (`POST /api/canvas/patch` or atomic read-merge-write) preserving user `human_prompt`, `selectedByBoss`, `crossedOut`, `strokes`, and `camera` while Astra adds `.studio/previews/canvas/` media, `ai_note`, `Risk:`, `animatedSprite`, `Done:` cards & `edges` |
 | `.studio/ui-screens.json` | Codex | Real HUD/menu captures, style variants & semantic `data-ui-id`/`label`/`widget` tree for Game UI |
-| `.studio/story-rules.json` | Studio+Codex | `{ nodes: [{ id, kind, scene, tone, title, subtitle, image?, iconKey?, x, y }], edges[], arrowWeight?: "normal"\|"bold"\|"huge", edgeRouting?: "orthogonal"\|"straight"\|"curved", zoom?, rules[], loopFeedback? }` — merge by `nodeId` (preserving user drags/visuals/edges) |
+| `.studio/story-rules.json` | Studio+Codex | `{ nodes: [{ id, kind, scene, tone, title, subtitle, summary, details[], media?: [{ id, name, src, kind }], bibleDocSlug?, bibleSectionId?, bibleSectionTitle?, bibleExcerpt?, image?, iconKey?, x, y }], edges[], arrowWeight?: "normal"\|"bold"\|"huge", edgeRouting?: "orthogonal"\|"straight"\|"curved", zoom?, rules[], loopFeedback? }` — merge by `nodeId` (preserving user drags/visuals/details/media/edges) with live **two-way sync** to matching `docs/game-bible/*.md` sections via `server.mjs` + SSE |
 | `.studio/animations.json` | Codex+Studio | Character clips (`.glb` + `anim-meta.json` + `.mp4`) & `Body` / `Face (GNM)` / `Video → 3D` takes |
 | `.studio/live-tweaks.json` | `\` tuner | `{ updatedAt, projectId, scene, tweaks: [{ id, scene, objectPath, actorName?, category, property, label, oldValue, newValue }] }` |
 | `.studio/last-session.json` | Codex | `{ lastVerifiedAction, knownDefect, nextSingleChange }` |

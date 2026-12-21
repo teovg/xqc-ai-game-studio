@@ -21,7 +21,7 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
 | Engine choice, tool discovery, smart 3D/image routing, physics/anim/audio/phone-video→char | 1 lean engine pack; `Nano Banana 3` for high-impact visuals (NOT tiny loop icons); route *"use Blender"* to `Sculta`/`Kiln`/`Baku`/`Angelo`/`Humanoit`; real SFX first | [tools-and-pipelines.md](references/tools-and-pipelines.md) §1–§5 |
 | Lookup bases (`TexelAtlas`, `Blueprint Bin`, `GameDev Cheatsheet`), recipes, world craft, free assets, 60+ FPS | Look up render stacks & feel defaults first; Target-Screenshot reverse-engineering + Shared Asset Bank; 6 handoff gates & 14 symptom fixes; profile silently | [world-craft-and-assets.md](references/world-craft-and-assets.md) §1–§3 |
 | Studio server, `OPEN_STUDIO`/`PLAY_GAME`, stream auth, or `.studio/*.json` contracts | Wire `studio-template/` to real endpoints/SSE + 1-click `Send to Codex`; NO Google Slides/Docs or Computer Use boards; verify `.studio/project-id` | [studio-architecture.md](references/studio-architecture.md) §1–§2 |
-| 8 Studio views, visual Gameplay Loop Builder, Canvas, Game Bible, Sounds, Anim, existing-game hydration | Auto-hydrate real game loops visually (no text walls/Nano Banana waste/MS Paint); bold attached arrows; exact Canvas & visual Bible (`Doc`/`Map`) | [studio-views.md](references/studio-views.md) §1–§2 |
+| 8 Studio views, visual Gameplay Loop Builder, Canvas, Game Bible, Sounds, Anim, existing-game hydration | Auto-hydrate real game loops visually (no text walls/Nano Banana waste/MS Paint); expandable node details (`Details ▾`) + two-way `Story & Rules ↔ Game Bible` sync; bold attached arrows | [studio-views.md](references/studio-views.md) §1–§2 |
 | Playtest Menu (`\`), Free-Cam (`Shift+\`), live tweaks, RAM guard, or 2-tier E2E gate | Check Windows RAM headroom before rebuild/tests; 1-key phone-video char spawn; Tier 1 Smoke / Tier 2 E2E; update `PLAY_GAME` in-place | [playtest-and-e2e.md](references/playtest-and-e2e.md) §1–§2 |
 | Studio UI craft, OKLCH tokens, motion, forms, visual gate, or in-game HUDs | Pass visual review before done; paint HUD over real game screenshot first, then 1:1 dynamic rebuild | [ui-and-game-hud-craft.md](references/ui-and-game-hud-craft.md) Part A / Part B |
 
@@ -67,10 +67,10 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
 ## 3. Adaptive Main-Chat Director
 
 8 TopBar workspaces—Main Chat is the GPS. Adapt turn 1 to how the streamer starts:
-- **Story-first:** Turn premise into a 10s loop, seed `docs/game-bible/*.md` + visual **Story & Rules** gameplay loop (uniform icon/screenshot cards, bold attached arrows, zero Nano Banana 3 waste on small loop icons), prove playable before heavy art.
+- **Story-first:** Turn premise into a 10s loop, seed `docs/game-bible/*.md` + visual **Story & Rules** gameplay loop (uniform icon/screenshot cards, expandable details synced two-way with Game Bible, bold attached arrows, zero Nano Banana 3 waste on small loop icons), prove playable before heavy art.
 - **Visuals/Scene-first:** Brainstorm on **Canvas** (adapt what goes on the board to the streamer's prompt—refs when grounding helps, visual takes, sketches, `Risk:` notes, `✓`/`✕` + pink note `✦ Ask AI` → iterate → `Done:`), teach xQc that loop in 2 plain lines on first use, pair with 1 fun mechanic, build 1 hero slice.
 - **Mechanic/Loop-first:** Trim to 1 fast arena/loop (*Fast Playable First*), test feel now, open Canvas once fun.
-- **Existing Game:** Backup + Full Hydration (Canvas + dynamic Game Bible + real visual gameplay loop in **Story & Rules**, grounded only in what exists — no speculative text-wall padding) + Upgrade Pass (`studio-views.md §2`).
+- **Existing Game:** Backup + Full Hydration (Canvas + dynamic Game Bible + real visual gameplay loop in **Story & Rules**, two-way synced and grounded only in what exists — no speculative text-wall padding) + Upgrade Pass (`studio-views.md §2`).
 - **World-First (reactive only):** Never invent a story or Story Arc unasked—only scaffold story/arcs inside Story & Rules, Canvas, and Game Bible when the streamer explicitly asks.
 
 **Orientation Card** (first run / major audit, ≤10 plain bullets): (1) safe backup created,
