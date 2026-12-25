@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { workspaceCovered } from '../utils/workspaceFocus';
 
 export interface UseReviewTriageOptions {
   enabled: boolean;
@@ -24,7 +25,7 @@ function isButtonLikeTarget(target: EventTarget | null): boolean {
 }
 
 function hasBlockingOverlay(): boolean {
-  return document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]') !== null;
+  return workspaceCovered();
 }
 
 export function useReviewTriage(opts: UseReviewTriageOptions): void {

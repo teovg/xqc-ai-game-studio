@@ -12,7 +12,9 @@ import {
   Columns2,
   Copy,
   Download,
+  EyeOff,
   FileText,
+  FolderSync,
   GitCompare,
   Heading2,
   HelpCircle,
@@ -35,10 +37,13 @@ import {
   Quote,
   RefreshCw,
   RotateCcw,
+  Rows2,
   Search,
   Send,
+  Sliders,
   Sparkles,
   Table2,
+  Tag,
   Trash2,
   Volume2,
   VolumeX,
@@ -64,6 +69,9 @@ import {
   type ContextMenuItem,
 } from '../components/StudioContextMenu';
 import { useGlobalPaste } from '../hooks/useGlobalPaste';
+import { MarkdownSyncModal, type MarkdownConflict } from '../components/MarkdownSyncModal';
+import { ValueLinksModal } from '../components/ValueLinksModal';
+import type { DesignValueRecord } from '../utils/valueLinks';
 
 export interface GameBibleTabProps {
   dataset: StudioSimulationDataset;
@@ -154,6 +162,9 @@ interface BibleDoc {
   slug: string;
   title: string;
   fileName: string;
+  parentId?: string | null;
+  tags?: string[];
+  humanOnly?: boolean;
   properties: BibleDocProperties;
   sections: BibleSection[];
 }
@@ -164,6 +175,7 @@ interface BibleSection {
   origin: 'Streamer pick' | 'AI pick';
   linkedNodeId: string;
   showCanvasLink?: boolean;
+  humanOnly?: boolean;
   summary: string;
   callouts?: BibleCallout[];
   bullets?: BibleBullet[];
@@ -1092,6 +1104,51 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
 
   // Split View (2 docs side-by-side in full-page mode)
   const [splitDocId, setSplitDocId] = useState<string | null>(null);
+  const [splitAxis, setSplitAxis] = useState<'right' | 'down'>('right');
+  const [splitPaneMode, setSplitPaneMode] = useState<'preview' | 'markdown'>('preview');
+  const [parentIdForNewDoc, setParentIdForNewDoc] = useState<string | null>(null);
+  const [selectedTagFilter, setSelectedTagFilter] = useState<string | null>(null);
+  const [markdownSyncOpen, setMarkdownSyncOpen] = useState<boolean>(false);
+  const [markdownSyncing, setMarkdownSyncing] = useState<boolean>(false);
+  const [markdownConnected, setMarkdownConnected] = useState<boolean>(false);
+  const [markdownLastSync, setMarkdownLastSync] = useState<string | null>(null);
+  const [markdownSyncSummary, setMarkdownSyncSummary] = useState<string | null>(null);
+  const [markdownConflicts, setMarkdownConflicts] = useState<MarkdownConflict[]>([]);
+  const [valueLinksOpen, setValueLinksOpen] = useState<boolean>(false);
+  const [designValuesByGame, setDesignValuesByGame] = useState<Record<GameId, DesignValueRecord[]>>(() => ({
+    'last-lantern': [
+      { id: 'v-windup', key: 'lantern_windup_ms', label: 'Enemy Swing Wind-up', owner: 'Combat', type: 'ms', rawValue: '600 ms' },
+      { id: 'v-window', key: 'parry_window_ms', label: 'Lantern Parry Window', owner: 'Combat', type: 'ms', rawValue: '200 ms' },
+      {
+        id: 'v-opens',
+        key: 'parry_opens_ms',
+        label: 'Parry Window Opens At',
+        owner: 'Combat',
+        type: 'ms',
+        rawValue: '400 ms',
+        formula: 'A - B',
+        formulaInputs: { A: 'v-windup', B: 'v-window' },
+      },
+      { id: 'v-oil', key: 'oil_burn_per_sec', label: 'Lantern Oil Drain / s', owner: 'Survival', type: 'number', unit: '/s', rawValue: '1.4' },
+      { id: 'v-keylight', key: 'lantern_key_hex', label: 'Lantern Key Light', owner: 'Art', type: 'colour', rawValue: '#FFC56B' },
+    ],
+    'space-hoops': [
+      { id: 'sh-shot', key: 'shot_clock_ms', label: 'Shot Clock Window', owner: 'Rules', type: 'ms', rawValue: '14000 ms' },
+      { id: 'sh-release', key: 'perfect_release_ms', label: 'Green Release Window', owner: 'Shooting', type: 'ms', rawValue: '140 ms' },
+      {
+        id: 'sh-early',
+        key: 'release_start_ms',
+        label: 'Sweet Spot Start',
+        owner: 'Shooting',
+        type: 'ms',
+        rawValue: '460 ms',
+        formula: 'A - B',
+        formulaInputs: { A: 'sh-apex', B: 'sh-release' },
+      },
+      { id: 'sh-apex', key: 'jump_apex_ms', label: 'Jump Shot Apex', owner: 'Shooting', type: 'ms', rawValue: '600 ms' },
+      { id: 'sh-rim', key: 'rim_accent_hex', label: 'Rim Highlight Accent', owner: 'Art', type: 'colour', rawValue: '#38BDF8' },
+    ],
+  }));
 
   // Global Full-Vault Search
   const [vaultSearchQuery, setVaultSearchQuery] = useState<string>('');
@@ -1391,6 +1448,8 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       slug,
       title: rawTitle,
       fileName: `${slug}.md`,
+      parentId: parentIdForNewDoc,
+      tags: ['Core'],
       properties: {
         status: 'Draft',
         owner: 'Creator',
@@ -1417,11 +1476,135 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     setActiveSectionId(secId);
     setNoteSectionId(secId);
     setNewDocTitle('');
+    setParentIdForNewDoc(null);
     setCreatingDoc(false);
     setIsEditing(true);
     setFocusedSectionId(secId);
     setDockedIndexOpen(false);
-  }, [newDocTitle, activeGame, sections, activeDocId]);
+  }, [newDocTitle, parentIdForNewDoc, activeGame, sections, activeDocId]);
+
+  const serializeDocToMarkdown = useCallback((doc: BibleDoc) => {
+    const visibleSections = doc.sections.filter((s) => !s.humanOnly);
+    const mdLines: string[] = [
+      `# ${doc.title}`,
+      ...(doc.tags && doc.tags.length > 0 ? [`<!-- studio:tags ${JSON.stringify(doc.tags)} -->`] : []),
+      `> Status: ${doc.properties.status} · Owner: ${doc.properties.owner} · Version: ${doc.properties.version}`,
+      '',
+    ];
+    visibleSections.forEach((s) => {
+      mdLines.push(`## ${s.title}`);
+      mdLines.push(stripHtmlAndWiki(s.summary));
+      if (s.bullets && s.bullets.length > 0) {
+        mdLines.push('');
+        s.bullets.forEach((b) =>
+          mdLines.push(`- ${b.lead ? `**${b.lead}** ` : ''}${stripHtmlAndWiki(b.text)}`)
+        );
+      }
+      mdLines.push('');
+    });
+    return mdLines.join('\n');
+  }, []);
+
+  const handleToggleDocHumanOnly = useCallback(
+    (docId: string) => {
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: prev[activeGame].map((d) =>
+          d.id === docId ? { ...d, humanOnly: !d.humanOnly } : d
+        ),
+      }));
+    },
+    [activeGame]
+  );
+
+  const handleSyncMarkdownFiles = useCallback(async () => {
+    setMarkdownSyncing(true);
+    try {
+      const visibleDocs = vaultDocs
+        .filter((d) => !d.humanOnly)
+        .map((d) => ({
+          id: d.id,
+          slug: d.slug,
+          title: d.title,
+          fileName: d.fileName,
+          markdown: serializeDocToMarkdown(d),
+        }));
+      const res = await fetch('/api/studio/markdown/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ docs: visibleDocs }),
+      });
+      if (!res.ok) throw new Error('offline');
+      const data = await res.json();
+      setMarkdownConnected(true);
+      setMarkdownLastSync(data.lastSyncAt || new Date().toISOString());
+      setMarkdownConflicts(Array.isArray(data.conflicts) ? data.conflicts : []);
+      const pubCount = Array.isArray(data.published) ? data.published.length : 0;
+      const impCount = Array.isArray(data.imported) ? data.imported.length : 0;
+      setMarkdownSyncSummary(`${pubCount} published · ${impCount} imported`);
+    } catch {
+      setMarkdownConnected(false);
+      setMarkdownSyncSummary('Local sync available when running npm run dev / Studio.cmd');
+    } finally {
+      setMarkdownSyncing(false);
+    }
+  }, [vaultDocs, serializeDocToMarkdown]);
+
+  const handleResolveMarkdownConflict = useCallback(
+    async (conflict: MarkdownConflict, choice: 'keep-studio' | 'use-markdown') => {
+      try {
+        const res = await fetch('/api/studio/markdown/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: conflict.fileName,
+            choice,
+            studioMarkdown: conflict.studioMarkdown,
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        setMarkdownConflicts((prev) => prev.filter((c) => c.fileName !== conflict.fileName));
+        setMarkdownLastSync(data.lastSyncAt || new Date().toISOString());
+        if (choice === 'use-markdown' && typeof data.markdown === 'string') {
+          setVaultByGame((prev) => ({
+            ...prev,
+            [activeGame]: prev[activeGame].map((doc) => {
+              if (doc.id !== conflict.id) return doc;
+              const firstSec = doc.sections[0];
+              if (!firstSec) return doc;
+              return {
+                ...doc,
+                sections: [{ ...firstSec, summary: data.markdown }, ...doc.sections.slice(1)],
+              };
+            }),
+          }));
+        }
+      } catch {
+        // Ignore offline errors
+      }
+    },
+    [activeGame]
+  );
+
+  const activeGameValues = designValuesByGame[activeGame] ?? designValuesByGame['last-lantern'];
+  const handleChangeGameValues = useCallback(
+    (next: DesignValueRecord[]) => {
+      setDesignValuesByGame((prev) => ({ ...prev, [activeGame]: next }));
+      void fetch('/api/studio/values', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: activeGame, records: next }),
+      }).catch(() => {});
+    },
+    [activeGame]
+  );
+
+  const allVaultTags = useMemo(() => {
+    const set = new Set<string>(['Core']);
+    vaultDocs.forEach((d) => (d.tags ?? []).forEach((t) => set.add(t)));
+    return Array.from(set);
+  }, [vaultDocs]);
 
   // Reset scroll & active section ONLY when switching games (never on document edits!)
   useEffect(() => {
@@ -2748,35 +2931,35 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     scheduleTrackedTimeout(() => setNoteSubmitted(false), 2400);
   };
 
-  // Semantic surface & ink classes (Linear / Notion craft + high-contrast Dark Mode)
+  // Semantic surface & ink classes (Linear / Notion craft + warm Charcoal Dark Mode)
   const sidebarBg = darkMode
-    ? 'bg-[#0f141e] border-[#1f2937]'
+    ? 'bg-[#1b1b1b] border-[#353535]'
     : 'bg-[#f8f9fb] border-[#e5e7eb]';
-  const docBg = darkMode ? 'bg-[#0c0f16]' : 'bg-[#ffffff]';
+  const docBg = darkMode ? 'bg-[#161616]' : 'bg-[#ffffff]';
   const panelBg = darkMode
-    ? 'bg-[#0f141e] border-[#1f2937]'
+    ? 'bg-[#1b1b1b] border-[#353535]'
     : 'bg-[#f9fafb] border-[#e5e7eb]';
-  const inkPrimary = darkMode ? 'text-[#f3f4f6]' : 'text-[#111827]';
-  const inkBody = darkMode ? 'text-[#cbd5e1]' : 'text-[#374151]';
-  const inkSecondary = darkMode ? 'text-slate-300' : 'text-[#4b5563]';
-  const inkMuted = darkMode ? 'text-slate-300' : 'text-[#6b7280]';
-  const hairline = darkMode ? 'border-[#1f2937]' : 'border-[#e5e7eb]';
+  const inkPrimary = darkMode ? 'text-[#efefed]' : 'text-[#111827]';
+  const inkBody = darkMode ? 'text-[#d2d2cf]' : 'text-[#374151]';
+  const inkSecondary = darkMode ? 'text-[#d2d2cf]' : 'text-[#4b5563]';
+  const inkMuted = darkMode ? 'text-[#aaa9a6]' : 'text-[#6b7280]';
+  const hairline = darkMode ? 'border-[#353535]' : 'border-[#e5e7eb]';
   const wellBg = darkMode
-    ? 'bg-[#141926] border-[#253046]'
+    ? 'bg-[#222222] border-[#353535]'
     : 'bg-[#f8f9fb] border-[#e5e7eb]';
-  const imgFrameRing = darkMode ? 'border-white/10 bg-[#141926]' : 'border-black/10 bg-[#f8f9fb]';
+  const imgFrameRing = darkMode ? 'border-white/10 bg-[#222222]' : 'border-black/10 bg-[#f8f9fb]';
   const editRingCls = darkMode
-    ? 'bg-indigo-500/[0.06] ring-1 ring-indigo-400/35 focus:ring-2 focus:ring-indigo-400 px-2 py-1 -mx-2'
+    ? 'bg-indigo-500/[0.08] ring-1 ring-indigo-400/35 focus:ring-2 focus:ring-indigo-400 px-2 py-1 -mx-2'
     : 'bg-indigo-50/55 ring-1 ring-indigo-300/80 focus:ring-2 focus:ring-indigo-500 px-2 py-1 -mx-2';
 
   const originBadge = (origin: 'Streamer pick' | 'AI pick') => {
     const cls =
       origin === 'Streamer pick'
         ? darkMode
-          ? 'bg-[#1e293b] text-[#e2e8f0] border-[#334155]'
+          ? 'bg-[#282828] text-[#efefed] border-[#3b3b3b]'
           : 'bg-[#f3f4f6] text-[#1f2937] border-[#e5e7eb]'
         : darkMode
-          ? 'bg-[#172033] text-[#93c5fd] border-[#24344d]'
+          ? 'bg-[#343040] text-[#c7d2fe] border-[#413b55]'
           : 'bg-[#f1f5f9] text-[#334155] border-[#e2e8f0]';
     return (
       <span
@@ -3755,26 +3938,69 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => handleToggleDocHumanOnly(activeDoc.id)}
+                aria-pressed={Boolean(activeDoc.humanOnly)}
+                title={
+                  activeDoc.humanOnly
+                    ? 'Human only: hidden from AI context, exports & Markdown sync'
+                    : 'Mark this page Human only (keep private from AI & exports)'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                  activeDoc.humanOnly
+                    ? darkMode
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                    : darkMode
+                      ? 'bg-[#222222] border-[#353535] text-slate-200 hover:bg-[#303030]'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+                }`}
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>{activeDoc.humanOnly ? 'Human only' : 'Private'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
-                  const mdLines: string[] = [
-                    `# ${activeDoc.title}`,
-                    `> Status: ${activeDoc.properties.status} · Owner: ${activeDoc.properties.owner} · Version: ${activeDoc.properties.version}`,
-                    '',
-                  ];
-                  activeDoc.sections.forEach((s) => {
-                    mdLines.push(`## ${s.title}`);
-                    mdLines.push(stripHtmlAndWiki(s.summary));
-                    if (s.bullets && s.bullets.length > 0) {
-                      mdLines.push('');
-                      s.bullets.forEach((b) =>
-                        mdLines.push(
-                          `- ${b.lead ? `**${b.lead}** ` : ''}${stripHtmlAndWiki(b.text)}`
-                        )
-                      );
-                    }
-                    mdLines.push('');
-                  });
-                  const blob = new Blob([mdLines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+                  setMarkdownSyncOpen(true);
+                  void handleSyncMarkdownFiles();
+                }}
+                title="Sync Game Bible pages with local .gamestudio/game-bible/*.md files"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                  markdownConflicts.length > 0
+                    ? darkMode
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                    : darkMode
+                      ? 'bg-[#222222] border-[#353535] text-slate-200 hover:bg-[#303030]'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+                }`}
+              >
+                <FolderSync className="w-3.5 h-3.5" />
+                <span>Sync .md</span>
+                {markdownConflicts.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500 text-slate-950 font-semibold leading-none">
+                    {markdownConflicts.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setValueLinksOpen(true)}
+                title="Linked design values, formulas (A - B), and engine drift check (studio-values-1)"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                  darkMode
+                    ? 'bg-[#222222] border-[#353535] text-slate-200 hover:bg-[#303030]'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Values</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const md = serializeDocToMarkdown(activeDoc);
+                  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
                   const url = URL.createObjectURL(blob);
                   try {
                     const a = document.createElement('a');
@@ -3790,10 +4016,10 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                     URL.revokeObjectURL(url);
                   }
                 }}
-                title="Download this Game Bible doc as Markdown (.md)"
+                title="Download this Game Bible doc as Markdown (.md) — omits Human-only sections"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
                   darkMode
-                    ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
+                    ? 'bg-[#222222] border-[#353535] text-slate-200 hover:bg-[#303030]'
                     : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
                 }`}
               >
@@ -3809,17 +4035,18 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                     const fallbackDoc =
                       vaultDocs.find((d) => d.id !== activeDoc.id) ?? activeDoc;
                     setSplitDocId(fallbackDoc.id);
+                    setSplitAxis('right');
                     setViewMode('doc');
                   }
                 }}
-                title="Toggle side-by-side Split View (or Ctrl+Click any [[WikiLink]])"
+                title="Toggle side-by-side or stacked Split View (or Ctrl+Click any [[WikiLink]])"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
                   splitDocId
                     ? darkMode
                       ? 'bg-indigo-500/25 border-indigo-400/50 text-indigo-100'
                       : 'bg-indigo-50 border-indigo-300 text-indigo-700'
                     : darkMode
-                      ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
+                      ? 'bg-[#222222] border-[#353535] text-slate-200 hover:bg-[#303030]'
                       : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
                 }`}
               >
@@ -5695,20 +5922,28 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
     return (
       <div
         aria-label="Split view reference document"
-        className={`w-[44%] min-w-[280px] max-w-[560px] shrink-0 h-full border-l flex flex-col overflow-hidden ${docBg} ${hairline}`}
+        className={`${
+          splitAxis === 'down'
+            ? 'w-full h-[44%] min-h-[210px] border-t'
+            : 'w-[44%] min-w-[280px] max-w-[560px] h-full border-l'
+        } shrink-0 flex flex-col overflow-hidden ${docBg} ${hairline}`}
       >
         <div
           className={`shrink-0 px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${sidebarBg}`}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <Columns2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            {splitAxis === 'down' ? (
+              <Rows2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            ) : (
+              <Columns2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            )}
             <select
               aria-label="Split view document"
               value={secondaryDoc.id}
               onChange={(e) => setSplitDocId(e.target.value)}
               className={`h-7 px-2 rounded-md border text-[12px] font-semibold min-w-0 flex-1 outline-none cursor-pointer dark:bg-slate-900 dark:text-slate-100 ${
                 darkMode
-                  ? 'bg-slate-900 border-[#253046] text-slate-100'
+                  ? 'bg-[#222222] border-[#353535] text-slate-100'
                   : 'bg-white border-slate-200 text-slate-900'
               }`}
             >
@@ -5724,6 +5959,32 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
             </select>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSplitPaneMode((m) => (m === 'preview' ? 'markdown' : 'preview'))}
+              title="Toggle Markdown source / Preview in this split pane"
+              className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                splitPaneMode === 'markdown'
+                  ? 'bg-indigo-500/20 text-indigo-300'
+                  : darkMode
+                  ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+              }`}
+            >
+              {splitPaneMode === 'markdown' ? 'Preview' : '</> MD'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSplitAxis((a) => (a === 'right' ? 'down' : 'right'))}
+              title={splitAxis === 'right' ? 'Stack pane below' : 'Dock pane to right'}
+              className={`p-1 rounded-md transition-colors cursor-pointer ${
+                darkMode
+                  ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+              }`}
+            >
+              {splitAxis === 'right' ? <Rows2 className="w-3.5 h-3.5" /> : <Columns2 className="w-3.5 h-3.5" />}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -5757,6 +6018,14 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-5">
+          {splitPaneMode === 'markdown' ? (
+            <pre
+              className={`text-[12px] font-mono-code whitespace-pre-wrap leading-relaxed rounded-lg border p-3.5 ${wellBg} ${inkBody}`}
+            >
+              {serializeDocToMarkdown(secondaryDoc)}
+            </pre>
+          ) : (
+          <>
           <div className={`pb-3 border-b ${hairline}`}>
             <div className={`text-[11px] font-medium ${inkMuted}`}>{secondaryDoc.fileName}</div>
             <h2 className={`mt-0.5 text-[20px] font-semibold tracking-[-0.02em] ${inkPrimary}`}>
@@ -5847,6 +6116,8 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               )}
             </div>
           ))}
+          </>
+          )}
         </div>
       </div>
     );
@@ -6509,9 +6780,37 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                   </div>
                 )}
 
+                {allVaultTags.length > 0 && (
+                  <div className="px-1.5 pb-1 flex flex-wrap items-center gap-1">
+                    {allVaultTags.map((tag) => {
+                      const active = selectedTagFilter === tag;
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => setSelectedTagFilter((cur) => (cur === tag ? null : tag))}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-indigo-500 text-white'
+                              : darkMode
+                              ? 'bg-[#222222] text-slate-300 hover:bg-[#303030]'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Tag className="w-2.5 h-2.5" />
+                          <span>{tag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <nav aria-label="Vault documents" className="space-y-0.5">
-                  {vaultDocs.map((doc) => {
+                  {vaultDocs
+                    .filter((d) => !selectedTagFilter || (d.tags ?? ['Core']).includes(selectedTagFilter))
+                    .map((doc) => {
                     const isDocActive = doc.id === activeDoc.id;
+                    const isChild = Boolean(doc.parentId);
                     if (renamingDocId === doc.id) {
                       return (
                         <div key={doc.id} className="px-1 py-0.5">
@@ -6527,7 +6826,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                             onBlur={() => handleCommitRenameDoc(doc.id)}
                             className={`w-full h-7 px-2 rounded border text-[12px] outline-none ${
                               darkMode
-                                ? 'bg-[#0c0f16] border-indigo-400 text-white'
+                                ? 'bg-[#161616] border-indigo-400 text-white'
                                 : 'bg-white border-indigo-500 text-slate-900'
                             }`}
                           />
@@ -6535,28 +6834,48 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                       );
                     }
                     return (
-                      <button
-                        key={doc.id}
-                        type="button"
-                        onClick={(e) =>
-                          handleOpenDocOrSplit(doc.id, { split: e.ctrlKey || e.metaKey })
-                        }
-                        onContextMenu={(e) =>
-                          contextMenu.openMenu(e, { kind: 'doc', docId: doc.id })
-                        }
-                        className={`w-full flex items-center gap-2 text-left px-2.5 py-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer ${
-                          isDocActive
-                            ? darkMode
-                              ? 'bg-indigo-500/20 text-white font-semibold'
-                              : 'bg-indigo-50 text-indigo-800 font-semibold'
-                            : darkMode
-                              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-                              : 'text-[#4b5563] hover:text-[#111827] hover:bg-[#eff1f5]'
-                        }`}
-                      >
-                        <FileText className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                        <span className="truncate">{doc.title}</span>
-                      </button>
+                      <div key={doc.id} className={`group/doc flex items-center gap-0.5 ${isChild ? 'pl-4' : ''}`}>
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            handleOpenDocOrSplit(doc.id, { split: e.ctrlKey || e.metaKey })
+                          }
+                          onContextMenu={(e) =>
+                            contextMenu.openMenu(e, { kind: 'doc', docId: doc.id })
+                          }
+                          className={`flex-1 min-w-0 flex items-center gap-2 text-left px-2.5 py-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer ${
+                            isDocActive
+                              ? darkMode
+                                ? 'bg-indigo-500/20 text-white font-semibold'
+                                : 'bg-indigo-50 text-indigo-800 font-semibold'
+                              : darkMode
+                                ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                                : 'text-[#4b5563] hover:text-[#111827] hover:bg-[#eff1f5]'
+                          }`}
+                        >
+                          <FileText className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                          <span className="truncate">{doc.title}</span>
+                          {doc.humanOnly && (
+                            <span title="Human only (hidden from AI)" className="shrink-0 text-amber-400">
+                              <EyeOff className="w-3 h-3" />
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParentIdForNewDoc(doc.id);
+                            setCreatingDoc(true);
+                          }}
+                          title={`Add sub-page under ${doc.title}`}
+                          aria-label={`Add sub-page under ${doc.title}`}
+                          className={`opacity-0 group-hover/doc:opacity-100 focus:opacity-100 p-1 rounded cursor-pointer transition-opacity ${
+                            darkMode ? 'text-slate-400 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
                     );
                   })}
                 </nav>
@@ -6638,7 +6957,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       )}
 
       {/* PANE 2: Center Editorial Document + Vertical Jump-Bar / Section Tick Rail */}
-      <div className={`relative flex-1 min-w-0 h-full flex overflow-hidden ${docBg}`}>
+      <div className={`relative flex-1 min-w-0 h-full flex ${splitDocId && splitAxis === 'down' ? 'flex-col' : 'flex-row'} overflow-hidden ${docBg}`}>
         {/* Compact floating Expand TOC button at top-left when collapsed */}
         {tocCollapsed && (
           <button
@@ -6931,6 +7250,27 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       )}
 
       {renderSharedOverlays()}
+      <MarkdownSyncModal
+        open={markdownSyncOpen}
+        darkMode={darkMode}
+        syncing={markdownSyncing}
+        connected={markdownConnected}
+        lastSyncAt={markdownLastSync}
+        lastSummary={markdownSyncSummary}
+        conflicts={markdownConflicts}
+        onClose={() => setMarkdownSyncOpen(false)}
+        onSyncNow={() => void handleSyncMarkdownFiles()}
+        onResolveConflict={(c, choice) => void handleResolveMarkdownConflict(c, choice)}
+      />
+      <ValueLinksModal
+        open={valueLinksOpen}
+        darkMode={darkMode}
+        projectId={activeGame}
+        projectName={activeGame === 'last-lantern' ? 'The Last Lantern' : 'Space Hoops'}
+        records={activeGameValues}
+        onChangeRecords={handleChangeGameValues}
+        onClose={() => setValueLinksOpen(false)}
+      />
     </div>
   );
 };

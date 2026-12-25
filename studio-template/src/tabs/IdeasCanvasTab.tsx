@@ -115,6 +115,8 @@ interface BoardNode extends CanvasNodeData {
   zIndex?: number;
   h?: number;
   stamp?: '🔥' | '⭐' | '❓' | '⚠';
+  humanOnly?: boolean;
+  tags?: string[];
 }
 
 interface BoardEdge extends CanvasEdgeData {
@@ -163,6 +165,7 @@ interface BoardCamera {
 interface CanvasBoard {
   id: string;
   name: string;
+  parentBoardId?: string | null;
   nodes: BoardNode[];
   edges: BoardEdge[];
   strokes: CanvasStroke[];
@@ -1515,6 +1518,7 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
   const [showSketchModal, setShowSketchModal] = useState<boolean>(false);
   const [sidebarSearch, setSidebarSearch] = useState<string>('');
   const [creatingBoard, setCreatingBoard] = useState<boolean>(false);
+  const [parentBoardIdForNew, setParentBoardIdForNew] = useState<string | null>(null);
   const [newBoardName, setNewBoardName] = useState<string>('');
   const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
   const [renameBoardDraft, setRenameBoardDraft] = useState<string>('');
@@ -2079,6 +2083,7 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
     const freshBoard: CanvasBoard = {
       id: newId,
       name,
+      parentBoardId: parentBoardIdForNew,
       nodes: [
         {
           id: starterNoteId,
@@ -2109,9 +2114,10 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
     }, 'Create board');
     setActiveBoardIdByGame((prev) => ({ ...prev, [gameId]: newId }));
     setNewBoardName('');
+    setParentBoardIdForNew(null);
     setCreatingBoard(false);
     setEditingNoteId(starterNoteId);
-  }, [newBoardName, gameBoards.length, gameId, activeBoardId, pan, scale, commitBoards]);
+  }, [newBoardName, parentBoardIdForNew, gameBoards.length, gameId, activeBoardId, pan, scale, commitBoards]);
 
   const handleStartRenameBoard = useCallback((board: CanvasBoard) => {
     setRenamingBoardId(board.id);
@@ -5432,6 +5438,8 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
                       }}
                       title="Click to open · Double-click to rename"
                       className={`group/board w-full flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg text-left text-[12px] transition-colors cursor-pointer ${
+                        board.parentBoardId ? 'pl-6' : ''
+                      } ${
                         isActive
                           ? darkMode
                             ? 'bg-indigo-500/20 text-white font-semibold border border-indigo-400/40'
@@ -5441,9 +5449,29 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
                           : 'text-stone-700 hover:bg-stone-200/60 hover:text-stone-950 border border-transparent'
                       }`}
                     >
-                      <span className="truncate flex-1">{board.name}</span>
+                      <span className="truncate flex-1">
+                        {board.parentBoardId ? '↳ ' : ''}
+                        {board.name}
+                      </span>
                       <span className="flex items-center gap-1 shrink-0">
                         <span className="hidden group-hover/board:inline-flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setParentBoardIdForNew(board.id);
+                              setCreatingBoard(true);
+                            }}
+                            title={`Create nested sub-board under ${board.name}`}
+                            aria-label={`Add sub-board under ${board.name}`}
+                            className={`p-0.5 rounded transition-colors cursor-pointer ${
+                              darkMode
+                                ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                                : 'text-stone-500 hover:bg-white hover:text-stone-900'
+                            }`}
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {

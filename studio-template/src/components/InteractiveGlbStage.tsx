@@ -284,8 +284,8 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
     const grid = new THREE.GridHelper(
       3.4,
       14,
-      darkMode ? 0x334155 : 0xcbd5e1,
-      darkMode ? 0x1e293b : 0xe2e8f0
+      darkMode ? 0x3b3b3b : 0xcbd5e1,
+      darkMode ? 0x262626 : 0xe2e8f0
     );
     grid.position.y = -0.002;
     scene.add(grid);
@@ -308,7 +308,16 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
     });
     controlsRef.current = controls;
 
-    const loader = new GLTFLoader();
+    const loadingManager = new THREE.LoadingManager();
+    if (glbPath.startsWith('blob:')) {
+      loadingManager.setURLModifier((url) => {
+        if (url !== glbPath && !url.startsWith('blob:')) {
+          throw new Error('Local GLB models must bundle their own resources.');
+        }
+        return url;
+      });
+    }
+    const loader = new GLTFLoader(loadingManager);
     loader.setMeshoptDecoder(MeshoptDecoder);
     let loadedRoot: THREE.Object3D | null = null;
     const origMats = origMatsRef.current;

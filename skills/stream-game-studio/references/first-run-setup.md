@@ -118,18 +118,21 @@ FocusAIChat(aiHwnd, key) {
 
 Measure real headroom while OBS + engine run (never guess caps): CPU, RAM, GPU/VRAM, NVENC encoder load, free disk, and upload/download (cloud MCPs like ElevenLabs use 0 VRAM).
 
-- **2nd-PC check**: ask calmly in 1 line if a second PC is on the LAN; record specs/GPU in `~/.stream-game-studio/personal-profile.md`. Never show IPs, keys, usernames, or resolved paths.
+- **2nd-PC check & Max-Speed Parallel Compute**: ask calmly in 1 line if a second PC is on the LAN; record specs/GPU in `~/.stream-game-studio/personal-profile.md`. Never show IPs, keys, usernames, or resolved paths.
+- **Git Worktrees & Multi-Chat Parallel Lanes (Zero Waiting on Spinners)**:
+  - Keep **1 Main Chat (`[MAIN] <Game>`)** for the active playable build and split independent work (new level variants, 3D asset batches, shader/audio passes, UI redesigns) into **isolated `git worktree` lanes + separate chats/workers** (`git worktree add ../<game>-<lane> -b feat/<lane>`), assigning distinct dev/preview ports per worktree so the streamer keeps playing or sketching while AI builds in parallel.
+  - **Speed-First Progressive Loop**: never leave the streamer staring at a spinner on **Canvas** or **Level Blockout**. Return a fast visual/greybox preview first (`Bob 3D` in ms, fast concept pass, or 3 parallel workers), then refine asynchronously on **PC #2** using maximum safe concurrency bounded only by measured RAM/VRAM/OBS headroom.
 - **Offload over private LAN/SSH** (never expose LAN IPs on stream):
 
 | Workload | 2nd-PC Offload Targets |
 | :--- | :--- |
 | **Voice / audio AI** | Voice conversion (`ChatterboxVC`, `Seed-VC`, `Applio`), TTS (`Qwen3-TTS`, `Orpheus`, `Zonos`, `Voicebox`), Foley (`MMAudio`, `TangoFlux`) |
-| **3D / face / mocap** | `TRELLIS.2` (24 GB VRAM, Linux-WSL2), `StableGen` (Blender+ComfyUI multi-view re-texturing), `AssetFurnace` (`image-to-3dlab`), `Angelo` / `Baku` Cycles & contact sheets, `Google GNM` (Head + Body), `SAM 3D Body`, `video2rig` (DINOv2 rig fitting) |
-| **Builds / tests** | Parallel subagent compiles, headless Playwright/E2E, shader/lightmap bakes |
+| **3D / face / mocap** | `Bob 3D` (`bob-gpu` batch renders), `TRELLIS.2` (24 GB VRAM, Linux-WSL2), `StableGen` (Blender+ComfyUI multi-view re-texturing), `AssetFurnace` (`image-to-3dlab`), `Angelo` / `Baku` Cycles & contact sheets, `Google GNM` (Head + Body), `SAM 3D Body`, `video2rig` (DINOv2 rig fitting) |
+| **Builds / tests / variants** | Parallel `git worktree` level variants (`Try A/B/C`), subagent compiles, headless 4-Bot E2E/Playwright runs, shader/lightmap bakes |
 
 - **Windows RAM headroom guard**: alongside VRAM, check free Windows RAM before engine rebuilds or automation tests while a playtest is open (e.g., an active UE5 playtest holding ~12–14 GB). If `< 6 GB` remains, pause and ask in 1 plain line before closing the active playtest run.
 - **GPU/VRAM & 1 Editor**: keep one engine Editor open.
-  Route 3D via `Sculta` (0% VRAM) + `Kiln` + `Baku` (headless Blender 5.3, CPU + `gpu_slots = 1`) / `Angelo` + native gen even if asked to *"use Blender"*; stock Blender is fallback only.
+  Route 3D via **`Bob 3D` (`Bndrwe/bob`, MIT, 0% VRAM, 265× faster than Blender)** + `wrong.systems/stack/` (`Hullyeah`/`Sculta`) + `Kiln` + `Baku` / `Angelo` + native gen even if asked to *"use Blender"*; stock Blender is fallback only.
   See `references/tools-and-pipelines.md` §4.
 - **UE5 build lock**: on `UnrealBuildTool`/`UAT` collision, show: *"[Game A] is finishing its build — [Game B] will package right after"*.
 - **Disk & `OneDrive`**: warn in 1 line if in `OneDrive` (locks builds, eats upload) or low disk; never move/delete files unasked.
@@ -138,18 +141,17 @@ Measure real headroom while OBS + engine run (never guess caps): CPU, RAM, GPU/V
 - **Global files (`~/.stream-game-studio/`)**: update `personal-profile.md` (PC tier, 2nd-PC specs, MCPs, pairings, prefs) and `learned-playbook.md` (tools, assets, upgrades).
   Re-measure and re-tune `config.toml` after hardware, VM, engine, or model changes.
 
-## 4. Honest Multi-Model Strategy & Optional Bridges
+## 4. Honest Multi-Model Strategy, Speed Routing & Optional Bridges
 
-Capabilities shift every few months. Share calmly when asked *why* another model helps—zero hype, zero ad tone, zero affiliation with any vendor or tool:
+Capabilities shift every few months. Share calmly when asked *why* pairing models helps—zero hype, zero ad tone, zero affiliation with any vendor or tool. Prioritize **iteration speed + parallel lanes** so slow heavy passes run in side worktrees/chats while fast models keep visual QA and Canvas moving:
 
-| Game Job | Current Fit (Late 2026) | Why Not One-Model-Does-All |
+| Game Job | Current Fit (Late 2026) | Role & Speed Tradeoff |
 | :--- | :--- | :--- |
-| **Planning & brainstorming** | **Claude Fable 5.2** / **Claude Opus 5.6** | Player fantasy, core loops, spatial architecture, tight milestones before code. |
-| **Gameplay logic, 3D code & long horizons** | **Claude Opus 5.6** | Huge spatial reasoning & 3D/shader code jump, complex systems, netcode, tools, long autonomous runs. |
-| **3D look-dev & visual sprints** | **GPT-6.3 Astra** (`Persistent ∞`) | Blender/UE5 look-fix loops, iterative Target-Screenshot convergence, long visual polish. |
-| **Second eyes & plain Q&A** | **Gemini 4 Neon** | Outside visual critic & plain-English explainer; drop a screenshot/build when stuck. |
-| **High-impact Studio visuals** | **Nano Banana 3** (built-in image gen fallback) | Cleaner Canvas boards, Game Bible hero art, target gameplay/HUD mockups, greybox repaints, and turnarounds than default chat image gen. Don't spend it on tiny loop/storyboard node icons — use game screenshots, item icons, 3D-to-2D renders, or clean AI SVGs/images. |
-| **Motion & VFX video refs** | **Muse Video 2** (faster) / **Kling 4.5** / **Seedance 2.6** / **Veo** | Fast clips for VFX shaders and first/last-frame 3D animation pose extraction (`video2rig`). |
+| **3D assets/classes, gameplay systems, levels & architecture** | **Claude Opus 5.6** *(+ Fable 5.2 for early brainstorming)* | Best creative/spatial jump on 3D classes, custom editors, level building & complex systems; slower per turn → run heavy builds/variants in parallel `git worktree` chats so live iteration never stalls. |
+| **Fast visual QA, image/audio audits, targeted fixes & `Persistent ∞` look-dev** | **GPT-6.3 Astra** (Codex) | Faster turnaround for inspecting contact sheets/screenshots, auditing audio/mixes, rapid refactors, parallel batch workers, and long `Persistent ∞` Target-Screenshot convergence loops. |
+| **Video/clip review & outside second eyes** | **Gemini 4 Hydrogen** *(video/audio playtest clips)* & **Gemini 4 Neon** *(UI/visual critic)* | Fast multimodal review of gameplay recordings/VOD clips (Hydrogen) and plain-English UI/visual second opinions (Neon). |
+| **High-impact Studio visuals** | **Nano Banana 3** *(built-in image gen fallback)* | Cleaner Canvas concepts, Game Bible hero art, Target Gameplay/HUD mockups, greybox repaints, and 4-view turnarounds than default chat image gen. Never waste it on tiny loop/storyboard node icons. |
+| **Motion & VFX video refs** | **Muse Video 2** *(faster)* / **Kling 4.5** / **Seedance 2.6** / **Veo** | Fast clips for VFX shaders and first/last-frame 3D animation pose extraction (`video2rig`). |
 
 - **Gameplay loop first**: prove the core loop in a small build before heavy visual polish.
 - **Honest tech fit**: **Three.js** is browser tech, not a native desktop engine (UE5/Unity/Godot).

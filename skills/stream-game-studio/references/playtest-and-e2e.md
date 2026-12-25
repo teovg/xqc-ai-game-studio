@@ -4,7 +4,7 @@ Pointers: Studio Hub & `.studio/*.json` contracts → `references/studio-archite
 
 ## Contents
 - [§1 Precision Click-to-Chat Selector (`Shift+\`), Ref Paste & Live Object State/Feel Sliders (`\`)](#1-precision-click-to-chat-selector-shift-ref-paste--live-object-statefeel-sliders-)
-- [§2 Genre-Adaptive In-Game Showcase Rooms (Asset Zoo & 3C Mechanics Gym)](#2-genre-adaptive-in-game-showcase-rooms-asset-zoo--3c-mechanics-gym)
+- [§2 Genre-Adaptive Showcase Rooms & Rough-Draft Level Blockout → AI Naturalize → N-Variants](#2-genre-adaptive-showcase-rooms--rough-draft-level-blockout--ai-naturalize--n-variants)
 - [§3 Closed-Loop Agentic Debugging Protocol (Multi-Engine AI Bridge & Watchdogs)](#3-closed-loop-agentic-debugging-protocol-multi-engine-ai-bridge--watchdogs)
 - [§4 2-Tier Automated E2E Gate, 4-Bot Matrix & 6-Step Verification](#4-2-tier-automated-e2e-gate-4-bot-matrix--6-step-verification)
 
@@ -52,7 +52,7 @@ When the streamer presses **`Shift+\`** (or clicks `Inspect`), pause simulation 
 
 ---
 
-## 2. Genre-Adaptive In-Game Showcase Rooms (Asset Zoo & 3C Mechanics Gym)
+## 2. Genre-Adaptive Showcase Rooms & Rough-Draft Level Blockout → AI Naturalize → N-Variants
 
 Bring the AAA studio **Asset Zoo / Test Gym** workflow directly inside the running game via a dev-only **`Showcase Rooms`** switcher inside `\` (auto-stripped on release) — like the Studio Assets tab, but **live under real engine lighting, shaders, physics, and animations**.
 
@@ -65,6 +65,20 @@ Bring the AAA studio **Asset Zoo / Test Gym** workflow directly inside the runni
 - **3. Lighting, Material & VFX Room (Visually Rich 3D/Shader Games — Optional):**
   - Side-by-side material/shader calibration pedestals, looping VFX emitters, and weather/post-process scrubber.
 - **Genre Mapping Examples:** *3D Action / Survival* → Asset Zoo (Cast + Props Vignettes) + 3C Mechanics Gym; *Racing / Driving* → Garage Showroom (car states/paints/damage) + Handling Test Track; *Tower Defense* → Towers & Enemies Zoo + Range/Path Test Lane; *2D Card / Tactics* → Card, Relic & VFX Showcase Board.
+
+### Rough-Draft Level Blockout → `AI Naturalize` → Parallel `N`-Variant Level Picker
+Never force a streamer to wrestle 3D gizmos for hours or steer an AI in 3D space purely by voice (*"move that wall sideways, no, center it"* — slower than doing it by hand!). Whenever the game involves spatial level design, adapt the tool to the genre (in-game **Quick Blockout Mode** for 3D platformers/physics/action games, or **Studio Canvas Spatial Level Board** for 2D/top-down/tactics/narrative games — synced cleanly):
+1. **Throw Rough Props + Universal Surface/Socket Snapping (Kill Placement Pain):**
+   - Enable surface/edge/socket snapping on **ALL structural props** (walls, floors, stairs, ramps — never just pipes!) with automatic `≥ 2–5 mm` anti-Z-fighting offsets and a 1-click **`Align & Snap`** button.
+   - **Scoped Delete Guard:** `"Delete everything / Clear level"` MUST ONLY clear `placedProps` (never the player, camera, or spawn anchor!) with instant `Undo`.
+   - Include **`Test / Ride From Here`** (spawn at the clicked prop/pin so retrying a jump never repeats the whole climb).
+2. **Freehand Drawing + Reference Images with Per-Item AI Context Notes (`1 → 2 → 3`):**
+   - Let the streamer toss 5–10 rough props, **draw freely right over the level/Canvas** (path lines, jump arcs, ramps, hazard zones, rough silhouettes), and **attach a plain-English AI context label directly to any drawing, prop cluster, or beat pin** explaining *what that sketch means* (e.g., *"this red curve = slippery spiral climb"*, *"beat 1 = Rat King exile cutscene"*).
+   - Support **pasting/dropping reference images or movie/YouTube frames (`Ctrl+V`) directly onto any zone/drawing with an attached AI context caption** explaining *what to borrow from it* (e.g., *"match this Flushed Away sewer mist & huge-scale backdrop at the Manhole Exit — keep our mouse style"*), eliminating 4-minute verbal descriptions and making the creator's exact intent unmistakable to the AI.
+3. **1-Click `AI Naturalize / Dress & Snap` (Rough Draft → Natural World):**
+   - AI reads the creator's rough layout + beat arrows + pinned refs, flushes crooked seams, grounds floating pieces with logical supports/rubble, extends architecture symmetrically, and wraps compact playable cores in an **atmospheric HDRI / skybox / far-silhouette vista** so small playable spaces *feel* massive without manually tiling 500 walls.
+4. **Parallel `N`-Variant Playable Level Picker (`Worlds` Switcher — `Try A / B / C`):**
+   - From one rough draft, Canvas level sketch, or voice brief, spawn **3 parallel isolated workers (`git worktree` / parallel world files)** to generate **3 distinct playable variants** (*e.g.* `A: Tight Technical`, `B: Wide Sightlines`, `C: Risk-Reward Shortcuts`) straight into the game's `Worlds` / level switcher (`Try A / B / C`, `Keep Winner`, `Remix A+B`) and surface them in `Dailies` — eliminating both blank-canvas fatigue and slow linear waits.
 
 ---
 
@@ -83,7 +97,7 @@ Static code inspection and `exit 0` compiles never catch runtime physics, hitbox
 2. **Deterministic Input, Camera & State Control:**
    - `saveSnapshot()` / `loadSnapshot(id)` · `stepFrames(n)` · `injectInput(script)` (frame-accurate hold/press sequences, e.g., `[{ frame: 0, keys: ['W'], dur: 40 }, { frame: 41, keys: ['Space'], dur: 4 }]`) · `setDebugCamera(pos, target)` (frame the exact doorway/hitbox from side or top-down) · `teleport(id, pos)` · `spawn(type, pos)` · `setObjectState(id, state)` · `toggleLayer('hitboxes'|'navmesh'|'ai'|'audio'|'perf', on)`.
 3. **Self-Catching Runtime Watchdogs (Dev-Only Invariants):**
-   - Run lightweight per-tick checks adapted to the game: `NaN`/`Infinity` transform guard, fell-through-floor / out-of-bounds detector, stuck-entity detector (moving input >3 s with `<0.05m` displacement), state/animation deadlock detector, frame-hitch spike `>50 ms`, missing mesh/texture alert, and uncaught exception hook.
+   - Run lightweight per-tick checks adapted to the game: `NaN`/`Infinity` transform guard, fell-through-floor / out-of-bounds detector, stuck-entity detector (moving input >3 s with `<0.05m` displacement), **camera-relative input inversion detector** (3rd-person/rolling games: flag when camera yaw diverges `>90°` from heading without auto-recenter or clear cue), state/animation deadlock detector, frame-hitch spike `>50 ms`, missing mesh/texture alert, and uncaught exception hook.
    - The moment any watchdog trips during human play or bot tests, **auto-dump a Bug Repro Bundle** to `.studio/flagged/repro-<ts>.json` (clean frame + hitbox/debug frame + causal event timeline + 30 s input ring buffer + RNG seed + tick + console errors).
 
 ### Mandatory 6-Step Closed-Loop Agentic Fix Cycle
@@ -101,7 +115,7 @@ Whenever fixing a runtime, visual, physics, or gameplay bug (never patch blindly
 
 - **Tier 1 Fast Smoke (~15–30 s):** hot-reload/PIE + screenshot + error log + FPS + zero watchdog trips.
 - **Tier 2 Full E2E:** boot → menu → core loop/interactables → win/lose → Day/Night lighting/exposure/HUD screenshots → loudness → FPS.
-- **4-Bot Matrix & Fun Report** (`x.com/addyosmani/status/2132737146096353512`, `github.com/miandbits/playtest-lab`): seeded RNG + steppable headless clock across `Full Autopilot`, `Clumsy Human / Rookie` (200–350 ms, 1 main button — ≥40–60% win / sustained rallies), `Hold One Key / Lazy`, `Touch Nothing / AFK`.
+- **4-Bot Matrix & Fun Report** (`x.com/addyosmani/status/2132737146096353512`, `github.com/miandbits/playtest-lab`): seeded RNG + steppable headless clock across `Full Autopilot`, `Clumsy Human / Rookie` (200–350 ms, 1 main button — ≥40–60% win / sustained rallies), `Hold One Key / Lazy`, `Touch Nothing / AFK`. **Never make the streamer sit watching a clumsy bot fail live on screen** — run bots headless/off-screen and deliver max height/progress, stall point, and a 5–10 s highlight clip in Studio.
   Fun Report tracks **Skill Gradient**, **Luck vs. Skill**, **Dominant Strategy**, **Tension Curve**. **Hard rule:** fixing agent must **NEVER** edit the test/check judging it. Capture real-engine clips for major visual/physics features.
 - **Fresh-Eyes QA, Personas & Fuzzing:** zero-history QA subagents run abuse cases (pause mid-hazard, hold one key, AFK, spam), reporting only repros (**max 3 rounds**; rethink if still failing).
   AI Personas rate 10 s/60 s clarity + 3 confusing moments; fuzz state machines (`fast-check`/`Hypothesis`/scripted).

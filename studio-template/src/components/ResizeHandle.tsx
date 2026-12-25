@@ -1,5 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+/** Measure an individual workspace pane width (reacts to docked drawers/sidebars, not just window.resize). */
+export function usePanelWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(Math.round(entry.contentRect.width));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 interface HorizontalResizeHandleProps {
   orientation?: 'horizontal';
   /** 'right' means dragging right increases width (for left sidebars); 'left' means dragging left increases width (for right panels/drawers). */

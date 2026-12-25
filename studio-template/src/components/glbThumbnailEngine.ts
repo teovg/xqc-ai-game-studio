@@ -327,15 +327,15 @@ async function renderSingleGlb(glbPath: string): Promise<GlbRenderResult> {
   return { dataUrl, triangles, dimensionsLabel };
 }
 
-export function getCachedGlbSnapshot(glbPath: string): GlbRenderResult | undefined {
-  return cache.get(glbPath);
+export function getCachedGlbSnapshot(glbPath: string, key = glbPath): GlbRenderResult | undefined {
+  return cache.get(key);
 }
 
-export function getGlbSnapshot(glbPath: string): Promise<GlbRenderResult> {
-  const existing = cache.get(glbPath);
+export function getGlbSnapshot(glbPath: string, key = glbPath): Promise<GlbRenderResult> {
+  const existing = cache.get(key);
   if (existing) return Promise.resolve(existing);
 
-  const running = inflight.get(glbPath);
+  const running = inflight.get(key);
   if (running) return running;
 
   pendingPaths.add(glbPath);
@@ -346,23 +346,27 @@ export function getGlbSnapshot(glbPath: string): Promise<GlbRenderResult> {
       .then(async () => {
         try {
           const res = await renderSingleGlb(glbPath);
-          cache.set(glbPath, res);
+          if (cache.size >= 80) {
+            const oldest = cache.keys().next().value;
+            if (oldest) cache.delete(oldest);
+          }
+          cache.set(key, res);
           resolve(res);
         } catch (err) {
           reject(err);
         } finally {
           pendingPaths.delete(glbPath);
-          inflight.delete(glbPath);
+          inflight.delete(key);
           notify();
         }
       })
       .catch(() => {
         pendingPaths.delete(glbPath);
-        inflight.delete(glbPath);
+        inflight.delete(key);
         notify();
       });
   });
 
-  inflight.set(glbPath, task);
+  inflight.set(key, task);
   return task;
 }

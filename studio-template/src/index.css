@@ -28,23 +28,36 @@
 
   .studio-dark {
     color-scheme: dark;
-    --studio-bg: #020617;
-    --studio-surface: #0f172a;
-    --studio-ink: #f8fafc;
-    --studio-muted: #cbd5e1;
-    --studio-border: #334155;
-    --canvas-bg: #0b1120;
-    --canvas-dot: #334155;
+    --studio-bg: #161616;
+    --surface-1: #1b1b1b;
+    --surface-2: #222222;
+    --surface-3: #303030;
+    --text-primary: #efefed;
+    --text-secondary: #d2d2cf;
+    --text-muted: #aaa9a6;
+    --border-subtle: #353535;
+    --border-strong: #484848;
+    --canvas-bg: #191919;
+    --canvas-dot: #363636;
+    --studio-surface: var(--surface-1);
+    --studio-ink: var(--text-primary);
+    --studio-muted: var(--text-muted);
+    --studio-border: var(--border-subtle);
 
-    /* Semantic Dark Mode Tokens (>= 4.5:1 contrast on slate-900 / slate-800) */
-    --surface-1: #0f172a;
-    --surface-2: #1e293b;
-    --surface-3: #293548;
-    --text-primary: #f8fafc;
-    --text-secondary: #e2e8f0;
-    --text-muted: #cbd5e1;
-    --border-subtle: #334155;
-    --border-strong: #475569;
+    /* Remap Tailwind slate utilities to neutral charcoal ramp in dark mode */
+    --color-slate-950: var(--studio-bg);
+    --color-slate-900: var(--surface-1);
+    --color-slate-800: #282828;
+    --color-slate-700: #3b3b3b;
+    --color-slate-600: #565656;
+    --color-slate-500: #91918f;
+    --color-slate-400: var(--text-muted);
+    --color-slate-300: var(--text-secondary);
+    --color-slate-200: #e1e1df;
+    --color-slate-100: var(--text-primary);
+    --color-slate-50: #f6f6f4;
+    --color-indigo-950: #343040;
+    --color-indigo-900: #413b55;
   }
 
   html,
@@ -70,8 +83,8 @@
 
   .studio-dark select,
   .studio-dark option {
-    background-color: #1e293b;
-    color: #f8fafc;
+    background-color: var(--surface-2);
+    color: var(--text-primary);
   }
 }
 
@@ -107,7 +120,7 @@
 }
 
 .studio-dark .studio-3d-backdrop {
-  background: radial-gradient(circle at 50% 35%, #334155 0%, #1e293b 70%, #0f172a 100%);
+  background: radial-gradient(circle at 50% 35%, #363636 0%, #232323 70%, #191919 100%);
 }
 
 /* Subtle custom scrollbars */
@@ -130,7 +143,11 @@
 }
 
 .studio-dark ::-webkit-scrollbar-thumb {
-  background: #475569;
+  background: #505050;
+}
+
+.studio-dark ::-webkit-scrollbar-thumb:hover {
+  background: #696969;
 }
 
 @keyframes pulse-soft {

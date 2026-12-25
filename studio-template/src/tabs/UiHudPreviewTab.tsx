@@ -5159,37 +5159,150 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                     </div>
                   </div>
 
-                  {/* Widget Color Swatch Readout (click to copy hex) */}
+                  {/* Widget Color Swatch Readout + 9-Point Anchor Grid + Visual Style Presets */}
                   {activeNode && (
                     <div
-                      className={`px-3.5 py-2 border-b flex items-center justify-between gap-2 text-[11px] ${
+                      className={`px-3.5 py-2.5 border-b space-y-2.5 text-[11px] ${
                         darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-[#f3f4f6] bg-[#fafbfc]'
                       }`}
                     >
-                      <span className={mutedTextCls}>Palette</span>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {(activeGame === 'last-lantern'
-                          ? ['#17120E', '#D99B4E', '#F8F1E5', '#DC2626']
-                          : ['#0F172A', '#38BDF8', '#F59E0B', '#F8FAFC']
-                        ).map((hex) => (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={mutedTextCls}>Palette</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {(activeGame === 'last-lantern'
+                            ? ['#17120E', '#D99B4E', '#F8F1E5', '#DC2626']
+                            : ['#0F172A', '#38BDF8', '#F59E0B', '#F8FAFC']
+                          ).map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(hex);
+                                setCopiedSwatch(hex);
+                                window.setTimeout(() => setCopiedSwatch(null), 1300);
+                              }}
+                              title={`Copy ${hex}`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-black/15 cursor-pointer text-[10px] font-mono"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-xs border border-black/20"
+                                style={{ backgroundColor: hex }}
+                              />
+                              <span>{copiedSwatch === hex ? 'Copied' : hex}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 9-Point Anchor Snap Grid */}
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className={`font-medium ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                            Anchor Snap
+                          </div>
+                          <div className={`text-[10px] ${mutedTextCls}`}>Nudge widget to 9 screen points</div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div
+                            className={`grid grid-cols-3 gap-1 p-1.5 rounded-lg border ${
+                              darkMode ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-200'
+                            }`}
+                            role="group"
+                            aria-label="9-point anchor position grid"
+                          >
+                            {[
+                              { label: 'Top Left', dx: -48, dy: -28 },
+                              { label: 'Top Center', dx: 0, dy: -28 },
+                              { label: 'Top Right', dx: 48, dy: -28 },
+                              { label: 'Middle Left', dx: -48, dy: 0 },
+                              { label: 'Default Center', dx: 0, dy: 0 },
+                              { label: 'Middle Right', dx: 48, dy: 0 },
+                              { label: 'Bottom Left', dx: -48, dy: 28 },
+                              { label: 'Bottom Center', dx: 0, dy: 28 },
+                              { label: 'Bottom Right', dx: 48, dy: 28 },
+                            ].map((pt) => {
+                              const curOff = widgetOffsets[`${activeScreen.id}:${activeNode.id}`] ?? { dx: 0, dy: 0 };
+                              const activePt = Math.abs(curOff.dx - pt.dx) < 6 && Math.abs(curOff.dy - pt.dy) < 6;
+                              return (
+                                <button
+                                  key={pt.label}
+                                  type="button"
+                                  title={pt.label}
+                                  aria-label={`Snap to ${pt.label}`}
+                                  onClick={() => {
+                                    const key = `${activeScreen.id}:${activeNode.id}`;
+                                    hudHistory.commit(
+                                      (prev) => ({
+                                        ...prev,
+                                        widgetOffsets: {
+                                          ...prev.widgetOffsets,
+                                          [key]: { dx: pt.dx, dy: pt.dy },
+                                        },
+                                      }),
+                                      `Snap ${activeNode.label} to ${pt.label}`
+                                    );
+                                  }}
+                                  className={`w-3.5 h-3.5 rounded-sm flex items-center justify-center cursor-pointer transition-colors ${
+                                    activePt
+                                      ? 'bg-indigo-500'
+                                      : darkMode
+                                      ? 'hover:bg-slate-700'
+                                      : 'hover:bg-slate-200'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      activePt ? 'bg-white' : darkMode ? 'bg-slate-500' : 'bg-slate-400'
+                                    }`}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Visual Shared Style Cards */}
+                      <div className="space-y-1">
+                        <span className={`text-[10.5px] font-medium ${mutedTextCls}`}>Shared Style</span>
+                        <div className="grid grid-cols-2 gap-1.5">
                           <button
-                            key={hex}
                             type="button"
                             onClick={() => {
-                              void navigator.clipboard?.writeText(hex);
-                              setCopiedSwatch(hex);
-                              window.setTimeout(() => setCopiedSwatch(null), 1300);
+                              setStyleVariant('current');
+                              setSwipeCompare(false);
+                              setMockupCompare(false);
                             }}
-                            title={`Copy ${hex}`}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-black/15 cursor-pointer text-[10px] font-mono"
+                            className={`rounded-lg border p-2 text-left transition-all cursor-pointer ${
+                              !compareActive && styleVariant === 'current'
+                                ? 'border-indigo-500 ring-1 ring-indigo-500/40'
+                                : darkMode
+                                ? 'border-slate-700 hover:border-slate-500'
+                                : 'border-slate-200 hover:border-slate-300'
+                            } ${activeGame === 'last-lantern' ? 'bg-[#1c1612] text-[#f5e7d0]' : 'bg-[#0f172a] text-[#e2e8f0]'}`}
                           >
-                            <span
-                              className="w-2.5 h-2.5 rounded-xs border border-black/20"
-                              style={{ backgroundColor: hex }}
-                            />
-                            <span>{copiedSwatch === hex ? 'Copied' : hex}</span>
+                            <div className="text-[14px] font-bold leading-none">Aa</div>
+                            <div className="text-[10px] mt-1 opacity-80 truncate">Current</div>
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStyleVariant('alt');
+                              setSwipeCompare(false);
+                              setMockupCompare(false);
+                            }}
+                            className={`rounded-lg border p-2 text-left transition-all cursor-pointer ${
+                              !compareActive && styleVariant === 'alt'
+                                ? 'border-indigo-500 ring-1 ring-indigo-500/40'
+                                : darkMode
+                                ? 'border-slate-700 hover:border-slate-500'
+                                : 'border-slate-200 hover:border-slate-300'
+                            } ${activeGame === 'last-lantern' ? 'bg-[#f6ecd9] text-[#291f16]' : 'bg-[#1e1b4b] text-[#38bdf8]'}`}
+                          >
+                            <div className="text-[14px] font-bold leading-none">Aa</div>
+                            <div className="text-[10px] mt-1 opacity-80 truncate">{altStyleLabel}</div>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
