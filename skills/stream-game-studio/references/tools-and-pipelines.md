@@ -40,7 +40,7 @@ Load **1 lean pack for the active engine** in Phase 2 (e.g., `awesome-gamedev-ag
 | `EL4CTEO/blender-skills` & `arjun988/blender-skills` | `EL4CTEO` (Blender 5.2/5.3) vs. `arjun988` (combat-anim/rig/export). Pick ~8–15 recipes, not 95; Python `bpy`. |
 | `WhiteTowerAI/ohmygame` | OSS Electron studio app (not skills); study engine plugins/patterns only. |
 | `MiniMax-AI/skills` (`shader-dev`) | MIT — 36 GLSL, volumetric, post-process shaders. |
-| `gokayfem/shader-skills` & `gokayfem/glsl-studies` | MIT — 275 GLSL ES 3.00 funcs (25 modules), `glsl_tools.py` linter/bundler, `#define DEBUG_MODE 0..6`, AgX/`Khronos PBR Neutral`; 1,000 studies (lookup first). |
+| `gokayfem/shader-skills`, `glsl-studies` & `conceptual-smooth-rigging` | MIT shaders (275 GLSL funcs, `#define DEBUG_MODE 0..6`, AgX, 1,000 studies); `conceptual-smooth-rigging` (Blender deformation/contact QA reference — no root LICENSE yet, verify before redistributing bundled scripts; universal principles in `world-craft-and-assets.md §2`). |
 | `majidmanzarpour/threejs-game-skills`, `CloudAI-X/threejs-skills`, `patch-gg/pixelfx` | MIT — Three.js WebGPU/TSL & feel; 240+ code-driven pixel VFX sprite sheets. |
 | `ndragun92/gamedev-craft` | MIT — 20 skills, 60 playtest/craft checks, Multi-Model Game Director (`docs/game-director.md`). |
 | `OpenDCAI/GameFactory-3A` | Apache-2.0 — `3AGameFactory-VFX` (text/video → UE5/Unity/Godot ~4× faster) & `3AGameFactory-Motion` (multiped/winged/axial/mech rigging). |
