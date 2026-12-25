@@ -1201,6 +1201,7 @@ export default function App() {
             activeProject={activeProject}
             darkMode={darkMode}
             onAddToReviewQueue={handleAddToReviewQueue}
+            onTriggerUndoToast={triggerUndoToast}
           />
         )}
 
