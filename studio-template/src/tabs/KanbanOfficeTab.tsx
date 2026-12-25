@@ -30,6 +30,18 @@ import {
   ChevronUp,
   History,
   GitCompare,
+  Search,
+  Inbox,
+  Lock,
+  Unlock,
+  Bell,
+  BellOff,
+  Sparkles,
+  GripVertical,
+  CheckSquare,
+  Square,
+  MessageSquarePlus,
+  ArrowRight,
 } from 'lucide-react';
 import type {
   AbDivergenceCheck,
@@ -37,6 +49,7 @@ import type {
   InlinePromptSegment,
   KanbanTask,
   OfficeWorker,
+  ReviewQueueAction,
   SessionRecapData,
   SoundAssetItem,
 } from '../types/studio';
@@ -46,6 +59,12 @@ import type { StudioTab } from '../components/TopBar';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
 import { openMediaLightbox } from '../components/MediaLightbox';
 import { ResizeHandle } from '../components/ResizeHandle';
+import {
+  StudioContextMenu,
+  useContextMenu,
+  type ContextMenuItem,
+} from '../components/StudioContextMenu';
+import { useReviewTriage } from '../hooks/useReviewTriage';
 import { getOriginBadgeMeta, resolveTaskOrigin } from '../utils/originBadges';
 
 interface KanbanOfficeTabProps {
@@ -59,18 +78,111 @@ interface KanbanOfficeTabProps {
     tab: 'kanban';
     note: string;
     attachments: AttachedMedia[];
-    action: 'note' | 'revert';
+    action: ReviewQueueAction;
   }) => void;
   onTriggerUndoToast?: (message: string, undo: () => void) => void;
   onJumpToResult?: (tab: StudioTab, targetId?: string) => void;
+  initialInboxOpen?: boolean;
 }
 
-const COLUMNS: { id: KanbanTask['column']; label: string; dot: string }[] = [
-  { id: 'queued', label: 'Queued', dot: 'bg-slate-400' },
-  { id: 'in_progress', label: 'In progress', dot: 'bg-blue-500' },
-  { id: 'review', label: 'Ready for review', dot: 'bg-amber-500' },
-  { id: 'done', label: 'Done', dot: 'bg-emerald-500' },
+const COLUMNS: {
+  id: KanbanTask['column'];
+  label: string;
+  dot: string;
+  defaultBadge: string;
+  defaultTone: KanbanTask['statusTone'];
+}[] = [
+  { id: 'queued', label: 'Queued', dot: 'bg-slate-400', defaultBadge: 'Queued', defaultTone: 'neutral' },
+  { id: 'in_progress', label: 'In progress', dot: 'bg-blue-500', defaultBadge: 'In progress', defaultTone: 'blue' },
+  { id: 'review', label: 'Ready for review', dot: 'bg-amber-500', defaultBadge: 'Ready for review', defaultTone: 'amber' },
+  { id: 'done', label: 'Done', dot: 'bg-emerald-500', defaultBadge: 'Approved', defaultTone: 'emerald' },
 ];
+
+const ROOM_ZONES: {
+  id: OfficeWorker['room'];
+  label: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+}[] = [
+  { id: 'ceo', label: 'CEO', xPct: 2, yPct: 3, wPct: 38, hPct: 44 },
+  { id: 'engineering', label: 'Engineering', xPct: 44, yPct: 3, wPct: 54, hPct: 56 },
+  { id: 'lounge', label: 'Lounge', xPct: 2, yPct: 54, wPct: 38, hPct: 43 },
+  { id: 'qa', label: 'QA', xPct: 44, yPct: 62, wPct: 54, hPct: 35 },
+];
+
+type ProofPassNumber = 1 | 2 | 3;
+
+const PROOF_PASS_META: Record<
+  ProofPassNumber,
+  { label: string; short: string; filter: string; note: string }
+> = {
+  1: {
+    label: 'Pass 1',
+    short: 'Blockout',
+    filter: 'brightness(0.91) contrast(0.93) saturate(0.84)',
+    note: 'First engine blockout and base light placement',
+  },
+  2: {
+    label: 'Pass 2',
+    short: 'Materials',
+    filter: 'brightness(0.96) contrast(0.97) saturate(0.94)',
+    note: 'Material polish, shadows, and bounce light',
+  },
+  3: {
+    label: 'Pass 3',
+    short: 'Final',
+    filter: 'none',
+    note: 'Latest engine render matched to target frame',
+  },
+};
+
+type KanbanContextTarget =
+  | { kind: 'task'; taskId: string }
+  | { kind: 'worker'; workerId: string };
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const tag = target.tagName.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return target.closest('[contenteditable="true"], [contenteditable=""]') !== null;
+}
+
+function playSoftOfficeChime(ctxRef: React.MutableRefObject<AudioContext | null>): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!ctxRef.current || ctxRef.current.state === 'closed') {
+      ctxRef.current = new AudioCtx();
+    }
+    const ctx = ctxRef.current;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const notes = [659.25, 880.0]; // Soft E5 -> A5 chime
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const start = now + idx * 0.11;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.09, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.32);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.34);
+    });
+  } catch {
+    // Web Audio unavailable or blocked by autoplay policy
+  }
+}
 
 /** Strip technical loudness jargon such as "(-14 LUFS)" from any displayed label or bubble. */
 function stripAudioJargon(text: string): string {
@@ -282,7 +394,7 @@ const DiffHeatmapOverlay: React.FC<{
               opacity: opacityFactor,
               transform: `translate(-50%, -50%) scale(${ringScale})`,
             }}
-            className={`absolute rounded-full border-2 transition-all duration-150 ${
+            className={`absolute rounded-full border-2 transition-transform duration-150 ${
               isAmber
                 ? 'border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.85),inset_0_0_10px_rgba(251,191,36,0.35)]'
                 : 'border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.85),inset_0_0_10px_rgba(52,211,153,0.35)]'
@@ -642,6 +754,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
   onAddToReviewQueue,
   onTriggerUndoToast,
   onJumpToResult,
+  initialInboxOpen = false,
 }) => {
   const [tasks, setTasks] = useState<KanbanTask[]>(dataset.tasks);
   const [workers, setWorkers] = useState<OfficeWorker[]>(dataset.officeWorkers);
@@ -662,10 +775,42 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() =>
     getDefaultTaskId(activeGame, dataset.tasks)
   );
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(() =>
+    getDefaultTaskId(activeGame, dataset.tasks)
+  );
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
   const [drawerWidth, setDrawerWidth] = useState<number>(420);
-  const [boardHeightPct, setBoardHeightPct] = useState<number>(52);
+  const [boardHeightPct, setBoardHeightPct] = useState<number>(54);
   const stackRef = useRef<HTMLDivElement | null>(null);
+  const drawerFollowUpWrapRef = useRef<HTMLDivElement | null>(null);
+  const inboxTweakInputRef = useRef<HTMLInputElement | null>(null);
+  const curtainContainerRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingCurtainRef = useRef<boolean>(false);
+
+  // Search & Filter bar state
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<'all' | KanbanTask['column']>('all');
+  const [agentFilter, setAgentFilter] = useState<string | null>(null);
+  const [roomFilter, setRoomFilter] = useState<OfficeWorker['room'] | null>(null);
+
+  // Drag-and-drop + Incomplete-steps guard state
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    column: KanbanTask['column'];
+    beforeTaskId: string | null;
+  } | null>(null);
+  const [pendingIncompleteMove, setPendingIncompleteMove] = useState<{
+    taskId: string;
+    beforeTaskId: string | null;
+  } | null>(null);
+
+  // Context menu state for task cards and Pixel Office worker robots
+  const {
+    state: contextMenuState,
+    openMenu: openContextMenu,
+    closeMenu: closeContextMenu,
+  } = useContextMenu<KanbanContextTarget>();
 
   // Inline audio preview playback state for audio tasks inside Detail Drawer
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
@@ -755,11 +900,17 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     [playingTrackId, stopPreviewAudio]
   );
 
-  // Visual Forensics state inside Detail Drawer
-  const [compareMode, setCompareMode] = useState<'side_by_side' | 'slider'>('side_by_side');
+  // Visual Forensics + Target vs Engine (Pass N) state inside Detail Drawer
+  const [compareMode, setCompareMode] = useState<'side_by_side' | 'slider'>('slider');
   const [sliderPct, setSliderPct] = useState<number>(52);
   const [highlightChanges, setHighlightChanges] = useState<boolean>(false);
   const [diffIntensity, setDiffIntensity] = useState<number>(78);
+  const [selectedPassByTaskId, setSelectedPassByTaskId] = useState<Record<string, ProofPassNumber>>(
+    {}
+  );
+  const [lockedPassByTaskId, setLockedPassByTaskId] = useState<
+    Record<string, ProofPassNumber | null>
+  >({});
 
   // Per-task isolated follow-up drafts keyed strictly by task.id (zero bleed between cards!)
   const [draftsByTaskId, setDraftsByTaskId] = useState<Record<string, InlinePromptSegment[]>>({});
@@ -768,7 +919,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
   const [wrapUpCopied, setWrapUpCopied] = useState<boolean>(false);
 
   // Review Inbox Stepper overlay state
-  const [inboxOpen, setInboxOpen] = useState<boolean>(false);
+  const [inboxOpen, setInboxOpen] = useState<boolean>(initialInboxOpen);
   const [inboxIndex, setInboxIndex] = useState<number>(0);
   const [inboxTweakOpen, setInboxTweakOpen] = useState<boolean>(false);
   const [inboxTweakText, setInboxTweakText] = useState<string>('');
@@ -778,6 +929,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
 
   // Pixel Office interactive controls
   const [officeExpanded, setOfficeExpanded] = useState<boolean>(false);
+  const [chimeEnabled, setChimeEnabled] = useState<boolean>(false);
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>(
     dataset.officeWorkers[4]?.id ?? dataset.officeWorkers[0]?.id ?? ''
   );
@@ -785,9 +937,22 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [emotePanelOpen, setEmotePanelOpen] = useState<boolean>(false);
   const [workerEmotes, setWorkerEmotes] = useState<Record<string, string>>({});
+  const [workerCheers, setWorkerCheers] = useState<Record<string, string>>({});
+  const [workerDropPopups, setWorkerDropPopups] = useState<
+    Record<string, { imageUrl: string; fileName: string }>
+  >({});
+  const [dragOverWorkerId, setDragOverWorkerId] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelectedTaskId(getDefaultTaskId(activeGame, tasks));
+    const nextDefault = getDefaultTaskId(activeGame, tasks);
+    setSelectedTaskId(nextDefault);
+    setFocusedTaskId(nextDefault);
+    setSelectedTaskIds([]);
+    setSearchQuery('');
+    setStatusFilter('all');
+    setAgentFilter(null);
+    setRoomFilter(null);
+    setPendingIncompleteMove(null);
     setHighlightChanges(false);
     setConfirmingRevert(false);
     setInboxOpen(false);
@@ -799,6 +964,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
   useEffect(() => {
     if (highlightTaskId) {
       setSelectedTaskId(highlightTaskId);
+      setFocusedTaskId(highlightTaskId);
     }
   }, [highlightTaskId]);
 
@@ -879,35 +1045,6 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     reviewInboxTasks.length > 0 ? Math.min(inboxIndex, reviewInboxTasks.length - 1) : 0;
   const activeInboxTask = reviewInboxTasks[safeInboxIndex] ?? null;
 
-  useEffect(() => {
-    if (!inboxOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea') {
-        if (e.key === 'Escape') {
-          setInboxTweakOpen(false);
-        }
-        return;
-      }
-      if (e.key === 'Escape') {
-        setInboxOpen(false);
-      } else if (e.key === 'ArrowRight' && reviewInboxTasks.length > 1) {
-        e.preventDefault();
-        setInboxIndex((i) => (i + 1) % reviewInboxTasks.length);
-        setInboxTweakOpen(false);
-        setInboxTweakText('');
-      } else if (e.key === 'ArrowLeft' && reviewInboxTasks.length > 1) {
-        e.preventDefault();
-        setInboxIndex((i) => (i - 1 + reviewInboxTasks.length) % reviewInboxTasks.length);
-        setInboxTweakOpen(false);
-        setInboxTweakText('');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inboxOpen, reviewInboxTasks.length]);
-
   const selectedWorker = useMemo(
     () => workers.find((w) => w.id === selectedWorkerId) ?? workers[0],
     [workers, selectedWorkerId]
@@ -918,15 +1055,243 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     [workers, gameTasks, activeGame]
   );
 
-  const handleApproveTask = (task: KanbanTask) => {
-    if (task.column === 'queued' || task.column === 'in_progress') return;
-    const prevSnapshot: KanbanTask = {
-      ...task,
-      steps: task.steps.map((s) => ({ ...s })),
+  // Chime notification when needs_boss count rises while Chime is ON
+  const needsBossCount = useMemo(
+    () => workerViews.filter((v) => v.status === 'needs_boss').length,
+    [workerViews]
+  );
+  const prevNeedsBossCountRef = useRef<number>(needsBossCount);
+  useEffect(() => {
+    if (chimeEnabled && needsBossCount > prevNeedsBossCountRef.current) {
+      playSoftOfficeChime(audioCtxRef);
+    }
+    prevNeedsBossCountRef.current = needsBossCount;
+  }, [chimeEnabled, needsBossCount]);
+
+  const handleToggleChime = useCallback(() => {
+    setChimeEnabled((prev) => {
+      const next = !prev;
+      if (next) playSoftOfficeChime(audioCtxRef);
+      return next;
+    });
+  }, []);
+
+  // Room -> related task IDs map (driven by workerViews + agent matching + column fallback)
+  const roomTaskIdsByRoom = useMemo(() => {
+    const map: Record<OfficeWorker['room'], Set<string>> = {
+      ceo: new Set<string>(),
+      engineering: new Set<string>(),
+      lounge: new Set<string>(),
+      qa: new Set<string>(),
     };
+    workerViews.forEach((view) => {
+      const room = view.worker.room;
+      if (view.taskId) map[room].add(view.taskId);
+      const botToken = view.worker.name.split('·')[0].trim().toLowerCase();
+      gameTasks.forEach((t) => {
+        if (
+          t.agents.some(
+            (a) =>
+              botToken.includes(a.name.toLowerCase()) ||
+              a.name.toLowerCase().includes(botToken)
+          )
+        ) {
+          map[room].add(t.id);
+        }
+      });
+    });
+    // Ensure every room always surfaces relevant tasks even if no direct worker link matched
+    if (map.ceo.size === 0) {
+      gameTasks.filter((t) => t.column === 'review').forEach((t) => map.ceo.add(t.id));
+    }
+    if (map.engineering.size === 0) {
+      gameTasks.filter((t) => t.column === 'in_progress').forEach((t) => map.engineering.add(t.id));
+    }
+    if (map.lounge.size === 0) {
+      gameTasks.filter((t) => t.column === 'queued').forEach((t) => map.lounge.add(t.id));
+    }
+    if (map.qa.size === 0) {
+      gameTasks
+        .filter((t) => t.column === 'done' || t.column === 'review')
+        .forEach((t) => map.qa.add(t.id));
+    }
+    return map;
+  }, [workerViews, gameTasks]);
+
+  const uniqueAgentNames = useMemo(() => {
+    const set = new Set<string>();
+    gameTasks.forEach((t) => t.agents.forEach((a) => set.add(a.name)));
+    return Array.from(set);
+  }, [gameTasks]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || statusFilter !== 'all' || agentFilter || roomFilter
+  );
+
+  const clearAllFilters = useCallback(() => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setAgentFilter(null);
+    setRoomFilter(null);
+  }, []);
+
+  const filteredGameTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return gameTasks.filter((task) => {
+      if (statusFilter !== 'all' && task.column !== statusFilter) return false;
+      if (roomFilter && !roomTaskIdsByRoom[roomFilter].has(task.id)) return false;
+      if (agentFilter) {
+        const af = agentFilter.toLowerCase();
+        const matchesAgent = task.agents.some(
+          (a) => a.name.toLowerCase().includes(af) || af.includes(a.name.toLowerCase())
+        );
+        if (!matchesAgent) return false;
+      }
+      if (q) {
+        const hay = [
+          stripAudioJargon(task.title),
+          stripAudioJargon(task.userPromptQuote),
+          ...task.agents.map((a) => `${a.name} ${a.role}`),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [gameTasks, searchQuery, statusFilter, agentFilter, roomFilter, roomTaskIdsByRoom]);
+
+  // Flat column-ordered list of visible tasks for Linear-style J/K navigation
+  const orderedVisibleTasks = useMemo(() => {
+    const out: KanbanTask[] = [];
+    COLUMNS.forEach((col) => {
+      filteredGameTasks.forEach((t) => {
+        if (t.column === col.id) out.push(t);
+      });
+    });
+    return out;
+  }, [filteredGameTasks]);
+
+  const executeTaskMove = useCallback(
+    (
+      taskId: string,
+      targetColumn: KanbanTask['column'],
+      beforeTaskId: string | null,
+      forceCompleteSteps = false
+    ) => {
+      const colMeta = COLUMNS.find((c) => c.id === targetColumn);
+      if (!colMeta) return;
+      let prevSnapshot: KanbanTask[] | null = null;
+      let movedTitle = '';
+      let columnChanged = false;
+
+      setTasks((prev) => {
+        const moving = prev.find((t) => t.id === taskId);
+        if (!moving) return prev;
+        prevSnapshot = prev.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s })) }));
+        movedTitle = stripAudioJargon(moving.title);
+        columnChanged = moving.column !== targetColumn;
+
+        const updated: KanbanTask = {
+          ...moving,
+          column: targetColumn,
+          statusBadge: columnChanged ? colMeta.defaultBadge : moving.statusBadge,
+          statusTone: columnChanged ? colMeta.defaultTone : moving.statusTone,
+          steps:
+            targetColumn === 'done' && forceCompleteSteps
+              ? moving.steps.map((s) => ({ ...s, done: true, active: false }))
+              : moving.steps,
+        };
+
+        const without = prev.filter((t) => t.id !== taskId);
+        if (beforeTaskId) {
+          const insertIdx = without.findIndex((t) => t.id === beforeTaskId);
+          if (insertIdx >= 0) {
+            return [...without.slice(0, insertIdx), updated, ...without.slice(insertIdx)];
+          }
+        }
+        return [...without, updated];
+      });
+
+      if (prevSnapshot && movedTitle) {
+        const restore = prevSnapshot;
+        const msg = columnChanged
+          ? `Moved "${movedTitle}" to ${colMeta.label}`
+          : `Reordered "${movedTitle}"`;
+        onTriggerUndoToast?.(msg, () => {
+          setTasks(restore);
+        });
+      }
+    },
+    [onTriggerUndoToast]
+  );
+
+  const requestMoveTask = useCallback(
+    (taskId: string, targetColumn: KanbanTask['column'], beforeTaskId: string | null = null) => {
+      const task = tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      if (
+        targetColumn === 'done' &&
+        task.column !== 'done' &&
+        task.steps.some((s) => !s.done)
+      ) {
+        setPendingIncompleteMove({ taskId, beforeTaskId });
+        return;
+      }
+      executeTaskMove(taskId, targetColumn, beforeTaskId, targetColumn === 'done');
+    },
+    [tasks, executeTaskMove]
+  );
+
+  const confirmPendingIncompleteMove = useCallback(() => {
+    if (!pendingIncompleteMove) return;
+    const { taskId, beforeTaskId } = pendingIncompleteMove;
+    setPendingIncompleteMove(null);
+    executeTaskMove(taskId, 'done', beforeTaskId, true);
+  }, [pendingIncompleteMove, executeTaskMove]);
+
+  const toggleTaskSelection = useCallback((taskId: string) => {
+    setSelectedTaskIds((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
+    );
+  }, []);
+
+  const handleApproveTask = useCallback(
+    (task: KanbanTask) => {
+      if (task.column === 'queued' || task.column === 'in_progress') return;
+      const prevSnapshot: KanbanTask = {
+        ...task,
+        steps: task.steps.map((s) => ({ ...s })),
+      };
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                column: 'done',
+                statusBadge: 'Approved',
+                statusTone: 'emerald',
+                steps: t.steps.map((s) => ({ ...s, done: true, active: false })),
+              }
+            : t
+        )
+      );
+      setActionFeedback('Approved and moved to Done');
+      setTimeout(() => setActionFeedback(null), 2200);
+      onTriggerUndoToast?.(`Approved "${stripAudioJargon(task.title)}"`, () => {
+        setTasks((prev) => prev.map((t) => (t.id === prevSnapshot.id ? prevSnapshot : t)));
+      });
+    },
+    [onTriggerUndoToast]
+  );
+
+  const handleBulkMoveToDone = useCallback(() => {
+    if (selectedTaskIds.length === 0) return;
+    const idSet = new Set(selectedTaskIds);
+    const snapshot = tasks.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s })) }));
     setTasks((prev) =>
       prev.map((t) =>
-        t.id === task.id
+        idSet.has(t.id)
           ? {
               ...t,
               column: 'done',
@@ -937,12 +1302,237 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
           : t
       )
     );
-    setActionFeedback('Approved and moved to Done');
-    setTimeout(() => setActionFeedback(null), 2200);
-    onTriggerUndoToast?.(`Approved "${stripAudioJargon(task.title)}"`, () => {
-      setTasks((prev) => prev.map((t) => (t.id === prevSnapshot.id ? prevSnapshot : t)));
+    const count = selectedTaskIds.length;
+    setSelectedTaskIds([]);
+    onTriggerUndoToast?.(`Moved ${count} tasks to Done`, () => {
+      setTasks(snapshot);
     });
-  };
+  }, [selectedTaskIds, tasks, onTriggerUndoToast]);
+
+  const handleBulkRequestChanges = useCallback(() => {
+    if (selectedTaskIds.length === 0) return;
+    const picked = gameTasks.filter((t) => selectedTaskIds.includes(t.id));
+    picked.forEach((t) => {
+      onAddToReviewQueue({
+        targetId: t.id,
+        targetName: stripAudioJargon(t.title),
+        tab: 'kanban',
+        note: `Request changes on "${stripAudioJargon(t.title)}"`,
+        attachments: t.proof?.afterImage
+          ? [{ name: `${t.id}-proof.webp`, previewUrl: t.proof.afterImage }]
+          : [],
+        action: 'request-change',
+      });
+    });
+    setSelectedTaskIds([]);
+    setActionFeedback(`Queued change requests for ${picked.length} tasks`);
+    setTimeout(() => setActionFeedback(null), 2400);
+  }, [selectedTaskIds, gameTasks, onAddToReviewQueue]);
+
+  const focusDrawerRequestChange = useCallback((task: KanbanTask) => {
+    setSelectedTaskId(task.id);
+    setFocusedTaskId(task.id);
+    window.setTimeout(() => {
+      const container = drawerFollowUpWrapRef.current;
+      if (!container) return;
+      const editable = container.querySelector<HTMLElement>(
+        'textarea, input, [contenteditable="true"]'
+      );
+      editable?.focus();
+    }, 40);
+  }, []);
+
+  const handleJumpTaskResult = useCallback(
+    (task: KanbanTask) => {
+      const target = resolveTaskResultTarget(task, dataset);
+      onJumpToResult?.(target.tab, target.targetId);
+    },
+    [dataset, onJumpToResult]
+  );
+
+  // Active review task for Stage 1A useReviewTriage (Review Inbox OR focused/selected review card)
+  const focusedBoardTask = useMemo(
+    () =>
+      orderedVisibleTasks.find((t) => t.id === focusedTaskId) ??
+      (selectedTask && orderedVisibleTasks.some((t) => t.id === selectedTask.id)
+        ? selectedTask
+        : null),
+    [orderedVisibleTasks, focusedTaskId, selectedTask]
+  );
+
+  const activeTriageReviewTask = useMemo(() => {
+    if (inboxOpen) return activeInboxTask;
+    if (focusedBoardTask?.column === 'review') return focusedBoardTask;
+    if (selectedTask?.column === 'review') return selectedTask;
+    return null;
+  }, [inboxOpen, activeInboxTask, focusedBoardTask, selectedTask]);
+
+  useReviewTriage({
+    enabled: !renamingWorker && !confirmingRevert && (inboxOpen || Boolean(activeTriageReviewTask)),
+    onApprove: () => {
+      if (!activeTriageReviewTask) return;
+      handleApproveTask(activeTriageReviewTask);
+      if (inboxOpen) {
+        setInboxTweakOpen(false);
+        setInboxTweakText('');
+      }
+    },
+    onRequestChange: () => {
+      if (!activeTriageReviewTask) return;
+      if (inboxOpen) {
+        setInboxTweakOpen(true);
+        window.setTimeout(() => inboxTweakInputRef.current?.focus(), 20);
+      } else {
+        focusDrawerRequestChange(activeTriageReviewTask);
+      }
+    },
+    onNext: () => {
+      if (reviewInboxTasks.length <= 1) return;
+      if (inboxOpen) {
+        setInboxIndex((i) => (i + 1) % reviewInboxTasks.length);
+        setInboxTweakOpen(false);
+        setInboxTweakText('');
+      } else if (activeTriageReviewTask) {
+        const curIdx = reviewInboxTasks.findIndex((t) => t.id === activeTriageReviewTask.id);
+        const nextTask = reviewInboxTasks[(curIdx + 1) % reviewInboxTasks.length];
+        if (nextTask) {
+          setFocusedTaskId(nextTask.id);
+          setSelectedTaskId(nextTask.id);
+        }
+      }
+    },
+    onPrev: () => {
+      if (reviewInboxTasks.length <= 1) return;
+      if (inboxOpen) {
+        setInboxIndex((i) => (i - 1 + reviewInboxTasks.length) % reviewInboxTasks.length);
+        setInboxTweakOpen(false);
+        setInboxTweakText('');
+      } else if (activeTriageReviewTask) {
+        const curIdx = reviewInboxTasks.findIndex((t) => t.id === activeTriageReviewTask.id);
+        const prevTask =
+          reviewInboxTasks[(curIdx - 1 + reviewInboxTasks.length) % reviewInboxTasks.length];
+        if (prevTask) {
+          setFocusedTaskId(prevTask.id);
+          setSelectedTaskId(prevTask.id);
+        }
+      }
+    },
+    onQuickLook: () => {
+      if (!activeTriageReviewTask) return;
+      const src = activeTriageReviewTask.proof?.afterImage || activeTriageReviewTask.thumbnail;
+      if (src) {
+        openMediaLightbox({
+          src,
+          title: stripAudioJargon(activeTriageReviewTask.title),
+          subtitle: stripAudioJargon(activeTriageReviewTask.codexReplySummary),
+        });
+      }
+    },
+  });
+
+  // Linear-style keyboard navigation (I, J, K, Enter, X, O, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableEventTarget(e.target) || isEditableEventTarget(document.activeElement)) {
+        if (e.key === 'Escape' && inboxTweakOpen) {
+          setInboxTweakOpen(false);
+        }
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) {
+        return;
+      }
+
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+
+      if (key === 'i') {
+        e.preventDefault();
+        setInboxOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            setInboxIndex(0);
+            setInboxTweakOpen(false);
+            setInboxTweakText('');
+          }
+          return next;
+        });
+        return;
+      }
+
+      if (key === 'o') {
+        const target = inboxOpen ? activeInboxTask : focusedBoardTask ?? selectedTask;
+        if (target) {
+          e.preventDefault();
+          handleJumpTaskResult(target);
+        }
+        return;
+      }
+
+      if (key === 'Escape') {
+        if (inboxTweakOpen) {
+          setInboxTweakOpen(false);
+        } else if (inboxOpen) {
+          setInboxOpen(false);
+        } else if (pendingIncompleteMove) {
+          setPendingIncompleteMove(null);
+        } else if (selectedTaskIds.length > 0) {
+          setSelectedTaskIds([]);
+        }
+        return;
+      }
+
+      if (inboxOpen) return;
+
+      if (key === 'j' || key === 'k') {
+        if (orderedVisibleTasks.length === 0) return;
+        e.preventDefault();
+        const curIdx = orderedVisibleTasks.findIndex((t) => t.id === focusedTaskId);
+        let nextIdx: number;
+        if (curIdx === -1) {
+          nextIdx = key === 'j' ? 0 : orderedVisibleTasks.length - 1;
+        } else {
+          nextIdx =
+            key === 'j'
+              ? (curIdx + 1) % orderedVisibleTasks.length
+              : (curIdx - 1 + orderedVisibleTasks.length) % orderedVisibleTasks.length;
+        }
+        setFocusedTaskId(orderedVisibleTasks[nextIdx].id);
+        return;
+      }
+
+      if (key === 'Enter' && focusedTaskId) {
+        const target = orderedVisibleTasks.find((t) => t.id === focusedTaskId);
+        if (target) {
+          e.preventDefault();
+          setSelectedTaskId(target.id);
+        }
+        return;
+      }
+
+      if (key === 'x' && focusedTaskId) {
+        if (orderedVisibleTasks.some((t) => t.id === focusedTaskId)) {
+          e.preventDefault();
+          toggleTaskSelection(focusedTaskId);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    inboxOpen,
+    inboxTweakOpen,
+    activeInboxTask,
+    focusedBoardTask,
+    selectedTask,
+    focusedTaskId,
+    orderedVisibleTasks,
+    pendingIncompleteMove,
+    selectedTaskIds.length,
+    handleJumpTaskResult,
+    toggleTaskSelection,
+  ]);
 
   const handleSubmitInboxTweak = (task: KanbanTask) => {
     const note = inboxTweakText.trim();
@@ -955,10 +1545,12 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
       attachments: task.proof?.afterImage
         ? [{ name: `${task.id}-proof.webp`, previewUrl: task.proof.afterImage }]
         : [],
-      action: 'note',
+      action: 'request-change',
     });
     setInboxTweakText('');
     setInboxTweakOpen(false);
+    setActionFeedback('Change request added to queue');
+    setTimeout(() => setActionFeedback(null), 2200);
   };
 
   const hasFollowUpContent = activeFollowUpSegments.some(
@@ -998,6 +1590,20 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     setTimeout(() => setActionFeedback(null), 2200);
   };
 
+  const handleTriggerWorkerCheer = useCallback((workerId: string) => {
+    const cheers = ['Let’s go!', 'Nice!', 'Locked in!', 'GG!'];
+    const msg = cheers[Math.floor(Math.random() * cheers.length)];
+    setWorkerCheers((prev) => ({ ...prev, [workerId]: msg }));
+    window.setTimeout(() => {
+      setWorkerCheers((prev) => {
+        if (!prev[workerId]) return prev;
+        const copy = { ...prev };
+        delete copy[workerId];
+        return copy;
+      });
+    }, 3200);
+  }, []);
+
   const handleDropEmoteOnWorker = (workerId: string, files: FileList | null) => {
     if (!files || files.length === 0) return;
     const file = files[0];
@@ -1005,11 +1611,232 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setWorkerEmotes((prev) => ({ ...prev, [workerId]: reader.result as string }));
+        const imageUrl = reader.result;
+        setWorkerEmotes((prev) => ({ ...prev, [workerId]: imageUrl }));
+        setWorkerDropPopups((prev) => ({
+          ...prev,
+          [workerId]: { imageUrl, fileName: file.name || 'visual-ref.png' },
+        }));
+        window.setTimeout(() => {
+          setWorkerDropPopups((prev) => {
+            if (prev[workerId]?.imageUrl !== imageUrl) return prev;
+            const copy = { ...prev };
+            delete copy[workerId];
+            return copy;
+          });
+        }, 9000);
       }
     };
     reader.readAsDataURL(file);
   };
+
+  const handleQueueWorkerVisualDirection = useCallback(
+    (worker: OfficeWorker, imageUrl: string, fileName: string) => {
+      const view = workerViews.find((v) => v.worker.id === worker.id);
+      const linkedTask = view?.taskId ? gameTasks.find((t) => t.id === view.taskId) : null;
+      onAddToReviewQueue({
+        targetId: linkedTask?.id ?? worker.id,
+        targetName: linkedTask ? stripAudioJargon(linkedTask.title) : worker.name,
+        tab: 'kanban',
+        note: `Visual direction dropped onto ${worker.name}: match look from "${fileName}".`,
+        attachments: [{ name: fileName, previewUrl: imageUrl }],
+        action: 'note',
+      });
+      setWorkerDropPopups((prev) => {
+        const copy = { ...prev };
+        delete copy[worker.id];
+        return copy;
+      });
+      handleTriggerWorkerCheer(worker.id);
+    },
+    [workerViews, gameTasks, onAddToReviewQueue, handleTriggerWorkerCheer]
+  );
+
+  // Target vs Engine (Pass N) lock toggle with Undo toast
+  const handleTogglePassLock = useCallback(
+    (task: KanbanTask, passNum: ProofPassNumber) => {
+      const prevLocked = lockedPassByTaskId[task.id] ?? null;
+      const nextLocked: ProofPassNumber | null = prevLocked === passNum ? null : passNum;
+      setLockedPassByTaskId((prev) => ({ ...prev, [task.id]: nextLocked }));
+      const cleanTitle = stripAudioJargon(task.title);
+      onTriggerUndoToast?.(
+        nextLocked
+          ? `Locked Engine Pass ${nextLocked} for "${cleanTitle}"`
+          : `Unlocked visual pass for "${cleanTitle}"`,
+        () => {
+          setLockedPassByTaskId((prev) => ({ ...prev, [task.id]: prevLocked }));
+        }
+      );
+    },
+    [lockedPassByTaskId, onTriggerUndoToast]
+  );
+
+  const updateCurtainFromClientX = useCallback((clientX: number) => {
+    const el = curtainContainerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = Math.round(Math.max(5, Math.min(95, ((clientX - rect.left) / rect.width) * 100)));
+    setSliderPct(pct);
+  }, []);
+
+  // Context menu items for right-click on Kanban task cards & Pixel Office worker robots
+  const contextMenuTitle = useMemo(() => {
+    const target = contextMenuState.target;
+    if (!target) return undefined;
+    if (target.kind === 'task') {
+      const task = gameTasks.find((t) => t.id === target.taskId);
+      return task ? stripAudioJargon(task.title) : 'Task actions';
+    }
+    const worker = workers.find((w) => w.id === target.workerId);
+    return worker ? worker.name : 'Worker actions';
+  }, [contextMenuState.target, gameTasks, workers]);
+
+  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
+    const target = contextMenuState.target;
+    if (!target) return [];
+
+    if (target.kind === 'task') {
+      const task = gameTasks.find((t) => t.id === target.taskId);
+      if (!task) return [];
+      const isMultiSelected = selectedTaskIds.includes(task.id);
+      const items: ContextMenuItem[] = [
+        {
+          id: 'open-details',
+          label: 'Open Details',
+          shortcut: 'Enter',
+          icon: <Eye className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            setSelectedTaskId(task.id);
+            setFocusedTaskId(task.id);
+          },
+        },
+        {
+          id: 'approve-done',
+          label: 'Approve & Move to Done',
+          shortcut: 'A',
+          icon: <Check className="w-3.5 h-3.5" />,
+          disabled: task.column === 'done',
+          onSelect: () => {
+            if (task.column === 'review') {
+              handleApproveTask(task);
+            } else {
+              requestMoveTask(task.id, 'done', null);
+            }
+          },
+        },
+        {
+          id: 'request-change',
+          label: 'Request Change',
+          shortcut: 'R',
+          icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+          onSelect: () => focusDrawerRequestChange(task),
+        },
+        {
+          id: 'open-result',
+          label: 'Open Result Tab',
+          shortcut: 'O',
+          icon: <ArrowUpRight className="w-3.5 h-3.5" />,
+          onSelect: () => handleJumpTaskResult(task),
+        },
+        {
+          id: 'toggle-select',
+          label: isMultiSelected ? 'Remove from Selection' : 'Toggle Select',
+          shortcut: 'X',
+          icon: isMultiSelected ? (
+            <CheckSquare className="w-3.5 h-3.5" />
+          ) : (
+            <Square className="w-3.5 h-3.5" />
+          ),
+          onSelect: () => toggleTaskSelection(task.id),
+        },
+        ...COLUMNS.map((col, idx) => ({
+          id: `move-${col.id}`,
+          label: `Move to ${col.label}`,
+          icon: <ArrowRight className="w-3.5 h-3.5" />,
+          disabled: task.column === col.id,
+          dividerBefore: idx === 0,
+          sectionLabel: idx === 0 ? 'Move to Column' : undefined,
+          onSelect: () => requestMoveTask(task.id, col.id, null),
+        })),
+        {
+          id: 'queue-revert',
+          label: 'Queue Revert',
+          icon: <RotateCcw className="w-3.5 h-3.5" />,
+          danger: true,
+          dividerBefore: true,
+          onSelect: () => handleQueueFollowUp(task, true),
+        },
+      ];
+      return items;
+    }
+
+    const worker = workers.find((w) => w.id === target.workerId);
+    if (!worker) return [];
+    const botToken = worker.name.split('·')[0].trim();
+    const roomLabel = ROOM_ZONES.find((r) => r.id === worker.room)?.label ?? worker.room;
+    const view = workerViews.find((v) => v.worker.id === worker.id);
+    const linkedTask = view?.taskId ? gameTasks.find((t) => t.id === view.taskId) : null;
+
+    return [
+      {
+        id: 'filter-worker',
+        label: `Filter Tasks by ${botToken}`,
+        icon: <Search className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          setAgentFilter((prev) => (prev === botToken ? null : botToken));
+          setRoomFilter(null);
+        },
+      },
+      {
+        id: 'send-quick-note',
+        label: 'Send Quick Note to Queue',
+        icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          onAddToReviewQueue({
+            targetId: linkedTask?.id ?? worker.id,
+            targetName: linkedTask ? stripAudioJargon(linkedTask.title) : worker.name,
+            tab: 'kanban',
+            note: `Quick check-in for ${worker.name}: share latest visual update when ready.`,
+            attachments: [],
+            action: 'note',
+          });
+          setActionFeedback(`Note queued for ${worker.name}`);
+          setTimeout(() => setActionFeedback(null), 2200);
+        },
+      },
+      {
+        id: 'trigger-cheer',
+        label: 'Trigger Cheer Emote',
+        icon: <Sparkles className="w-3.5 h-3.5" />,
+        onSelect: () => handleTriggerWorkerCheer(worker.id),
+      },
+      {
+        id: 'focus-room',
+        label: `Focus ${roomLabel} Room`,
+        icon: <Users className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        onSelect: () => {
+          setSelectedWorkerId(worker.id);
+          setRoomFilter((prev) => (prev === worker.room ? null : worker.room));
+          setAgentFilter(null);
+        },
+      },
+    ];
+  }, [
+    contextMenuState.target,
+    gameTasks,
+    selectedTaskIds,
+    workers,
+    workerViews,
+    handleApproveTask,
+    requestMoveTask,
+    focusDrawerRequestChange,
+    handleJumpTaskResult,
+    toggleTaskSelection,
+    handleTriggerWorkerCheer,
+    onAddToReviewQueue,
+  ]);
 
   const handleSaveRename = () => {
     const trimmed = renameDraft.trim();
@@ -1171,7 +1998,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                 : 'bg-[#f8f9fb]'
             }`}
           >
-            <div className="flex items-center justify-between gap-2 mb-2 px-0.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 mb-2 px-0.5 shrink-0 flex-wrap">
               <div className="flex items-baseline gap-2 min-w-0">
                 <h2
                   className={`text-[13px] font-semibold shrink-0 ${
@@ -1180,33 +2007,249 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                 >
                   Studio task board
                 </h2>
-                <span className={`text-[11.5px] truncate ${mutedTextCls}`}>
-                  Click any card to see before &amp; after
+                <span className={`text-[11px] truncate ${mutedTextCls}`}>
+                  J/K navigate · Enter inspect · X select · I inbox
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSessionRecapOpen((v) => !v)}
-                aria-expanded={sessionRecapOpen}
-                title="Toggle Last Session Recap (Last Verified Action, Known Issue, Next Single Change)"
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
-                  sessionRecapOpen
-                    ? darkMode
-                      ? 'bg-slate-800 border-slate-500 text-white'
-                      : 'bg-white border-[#111827] text-[#111827] shadow-2xs'
-                    : secondaryBtnCls
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInboxOpen((v) => {
+                      const next = !v;
+                      if (next) {
+                        setInboxIndex(0);
+                        setInboxTweakOpen(false);
+                        setInboxTweakText('');
+                      }
+                      return next;
+                    });
+                  }}
+                  aria-pressed={inboxOpen}
+                  title="Toggle Review Inbox triage queue (I)"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
+                    inboxOpen
+                      ? darkMode
+                        ? 'bg-amber-400 border-amber-400 text-slate-950'
+                        : 'bg-[#111827] border-[#111827] text-white'
+                      : reviewInboxTasks.length > 0
+                        ? darkMode
+                          ? 'bg-amber-950/70 hover:bg-amber-900/70 border-amber-700/70 text-amber-200'
+                          : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-900'
+                        : secondaryBtnCls
+                  }`}
+                >
+                  <Inbox className="w-3 h-3 shrink-0" />
+                  <span>Review Inbox</span>
+                  <span className="tabular-nums font-semibold">({reviewInboxTasks.length})</span>
+                  <kbd
+                    className={`px-1 rounded text-[9.5px] font-mono ${
+                      inboxOpen
+                        ? 'bg-black/15'
+                        : darkMode
+                          ? 'bg-slate-800 text-slate-300'
+                          : 'bg-white/80 text-slate-600'
+                    }`}
+                  >
+                    I
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSessionRecapOpen((v) => !v)}
+                  aria-expanded={sessionRecapOpen}
+                  title="Toggle Last Session Recap (Last Verified Action, Known Issue, Next Single Change)"
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
+                    sessionRecapOpen
+                      ? darkMode
+                        ? 'bg-slate-800 border-slate-500 text-white'
+                        : 'bg-white border-[#111827] text-[#111827] shadow-2xs'
+                      : secondaryBtnCls
+                  }`}
+                >
+                  <History className="w-3 h-3 opacity-80 shrink-0" />
+                  <span>Last Session Recap</span>
+                  {sessionRecapOpen ? (
+                    <ChevronUp className="w-3 h-3 opacity-75 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Search & Filter Bar */}
+            <div className="flex items-center gap-1.5 mb-2 flex-wrap shrink-0">
+              <div
+                className={`relative flex items-center flex-1 min-w-[160px] max-w-[260px] rounded-lg border px-2 py-1 ${
+                  darkMode
+                    ? 'bg-slate-900 border-slate-700 text-slate-100'
+                    : 'bg-white border-[#e5e7eb] text-[#111827]'
                 }`}
               >
-                <History className="w-3 h-3 opacity-80 shrink-0" />
-                <span>Last Session Recap</span>
-                {sessionRecapOpen ? (
-                  <ChevronUp className="w-3 h-3 opacity-75 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
+                <Search className={`w-3 h-3 shrink-0 mr-1.5 ${mutedTextCls}`} />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search tasks, notes, workers..."
+                  aria-label="Search Kanban tasks"
+                  className="w-full bg-transparent text-[11px] outline-none placeholder:opacity-65"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className={`p-0.5 rounded cursor-pointer ${mutedTextCls}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 )}
-              </button>
+              </div>
+
+              {/* Status / column filter pills */}
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    statusFilter === 'all'
+                      ? darkMode
+                        ? 'bg-white border-white text-slate-900'
+                        : 'bg-[#111827] border-[#111827] text-white'
+                      : secondaryBtnCls
+                  }`}
+                >
+                  All
+                </button>
+                {COLUMNS.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => setStatusFilter((prev) => (prev === col.id ? 'all' : col.id))}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      statusFilter === col.id
+                        ? darkMode
+                          ? 'bg-white border-white text-slate-900'
+                          : 'bg-[#111827] border-[#111827] text-white'
+                        : secondaryBtnCls
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${col.dot}`} />
+                    <span>{col.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Agent filter chip / selector */}
+              {uniqueAgentNames.length > 0 && (
+                <select
+                  value={agentFilter ?? ''}
+                  onChange={(e) => setAgentFilter(e.target.value || null)}
+                  aria-label="Filter by worker"
+                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium outline-none cursor-pointer ${
+                    agentFilter
+                      ? darkMode
+                        ? 'bg-indigo-950/70 border-indigo-500 text-indigo-200'
+                        : 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                      : secondaryBtnCls
+                  }`}
+                >
+                  <option value="">All workers</option>
+                  {uniqueAgentNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Active room filter chip */}
+              {roomFilter && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-medium ${
+                    darkMode
+                      ? 'bg-amber-950/70 border-amber-500/60 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <span>
+                    Room: {ROOM_ZONES.find((r) => r.id === roomFilter)?.label ?? roomFilter}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRoomFilter(null)}
+                    aria-label="Clear room filter"
+                    className="hover:opacity-75 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : 'border-[#d1d5db] bg-white hover:bg-[#f3f4f6] text-[#374151]'
+                  }`}
+                >
+                  <X className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              )}
+
+              {hasActiveFilters && (
+                <span className={`text-[10.5px] tabular-nums ml-auto ${mutedTextCls}`}>
+                  {filteredGameTasks.length} of {gameTasks.length}
+                </span>
+              )}
             </div>
+
+            {/* Inline Incomplete-Steps Guard Confirmation Banner */}
+            {pendingIncompleteMove && (
+              <div
+                role="alert"
+                className={`mb-2 px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+                  darkMode
+                    ? 'bg-amber-950/60 border-amber-600/70 text-amber-100'
+                    : 'bg-amber-50 border-amber-300 text-amber-950'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-[11.5px] font-medium">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span>
+                    Some steps aren&apos;t checked off yet — move to Done anyway?
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={confirmPendingIncompleteMove}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      darkMode
+                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                        : 'bg-[#111827] hover:bg-[#1f2937] text-white'
+                    }`}
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingIncompleteMove(null)}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${secondaryBtnCls}`}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
 
             {sessionRecapOpen && (
               <div
@@ -1262,17 +2305,48 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               </div>
             )}
 
-            <div className="flex-1 grid grid-cols-4 gap-2.5 min-h-0">
+            <div className="relative flex-1 grid grid-cols-4 gap-2.5 min-h-0">
               {COLUMNS.map((col) => {
-                const colTasks = gameTasks.filter((t) => t.column === col.id);
+                const colTasks = filteredGameTasks.filter((t) => t.column === col.id);
+                const isColumnDropHover =
+                  draggingTaskId !== null && dropTarget?.column === col.id;
+                const isDimmedByFilter = statusFilter !== 'all' && statusFilter !== col.id;
+
                 return (
                   <div
                     key={col.id}
-                    className={`rounded-xl border flex flex-col min-h-0 overflow-hidden ${
-                      darkMode
-                        ? 'bg-slate-900/70 border-slate-800'
-                        : 'bg-[#f3f4f6]/65 border-[#e5e7eb]'
-                    }`}
+                    onDragOver={(e) => {
+                      if (!draggingTaskId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (
+                        dropTarget?.column !== col.id ||
+                        (colTasks.length === 0 && dropTarget.beforeTaskId !== null)
+                      ) {
+                        setDropTarget({ column: col.id, beforeTaskId: null });
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const draggedId =
+                        e.dataTransfer.getData('application/x-kanban-task') || draggingTaskId;
+                      const beforeId =
+                        dropTarget?.column === col.id ? dropTarget.beforeTaskId : null;
+                      setDraggingTaskId(null);
+                      setDropTarget(null);
+                      if (draggedId) {
+                        requestMoveTask(draggedId, col.id, beforeId);
+                      }
+                    }}
+                    className={`rounded-xl border flex flex-col min-h-0 overflow-hidden transition-colors ${
+                      isColumnDropHover
+                        ? darkMode
+                          ? 'bg-slate-800/80 border-indigo-400 ring-1 ring-indigo-400/50'
+                          : 'bg-indigo-50/50 border-indigo-400 ring-1 ring-indigo-400/40'
+                        : darkMode
+                          ? 'bg-slate-900/70 border-slate-800'
+                          : 'bg-[#f3f4f6]/65 border-[#e5e7eb]'
+                    } ${isDimmedByFilter ? 'opacity-45' : ''}`}
                   >
                     <div
                       className={`px-2.5 py-2 flex items-center justify-between border-b shrink-0 ${
@@ -1289,118 +2363,302 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                     </div>
 
                     <div className="flex-1 overflow-y-auto p-2 space-y-2">
-                      {colTasks.map((task) => {
+                      {colTasks.map((task, idx) => {
                         const isSelected = task.id === selectedTaskId;
+                        const isFocused = task.id === focusedTaskId;
+                        const isMultiSelected = selectedTaskIds.includes(task.id);
+                        const isDragging = draggingTaskId === task.id;
+                        const showDropLineBefore =
+                          draggingTaskId !== null &&
+                          draggingTaskId !== task.id &&
+                          dropTarget?.column === col.id &&
+                          dropTarget.beforeTaskId === task.id;
                         const elapsedMin = getTaskElapsedMinutes(task);
                         const isFirstFrame = hasFirstFrameWip(task);
                         const cleanTitle = stripAudioJargon(task.title);
+
                         return (
-                          <button
-                            key={task.id}
-                            type="button"
-                            onClick={() => setSelectedTaskId(task.id)}
-                            onMouseEnter={() => setHoveredTaskId(task.id)}
-                            onMouseLeave={() => setHoveredTaskId(null)}
-                            className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer space-y-2 ${
-                              isSelected
-                                ? darkMode
-                                  ? 'bg-slate-800 border-white ring-1 ring-white'
-                                  : 'bg-white border-[#111827] ring-1 ring-[#111827] shadow-2xs'
-                                : darkMode
-                                  ? 'bg-slate-900 border-slate-800 hover:border-slate-600'
-                                  : 'bg-white border-[#e5e7eb] hover:border-[#d1d5db]'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-1.5">
-                              <div
-                                className={`text-[12px] font-semibold leading-snug line-clamp-2 ${
-                                  darkMode ? 'text-slate-100' : 'text-[#111827]'
-                                }`}
-                              >
-                                {cleanTitle}
-                              </div>
-                              {elapsedMin !== null && elapsedMin > 15 && (
-                                <span
-                                  title={`Running for ${elapsedMin} minutes · Open drawer to copy "Wrap up & checkpoint"`}
-                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border text-[10px] font-medium tabular-nums shrink-0 ${
-                                    darkMode
-                                      ? 'bg-amber-950/60 border-amber-700/60 text-amber-300'
-                                      : 'bg-amber-50 border-amber-200 text-amber-800'
-                                  }`}
-                                >
-                                  <Clock className="w-2.5 h-2.5" />
-                                  <span>{elapsedMin}m</span>
-                                </span>
-                              )}
-                            </div>
-
-                            {isFirstFrame && (
-                              <div className="flex items-center">
-                                <span
-                                  title="Early verified preview published while the full batch finishes"
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${
-                                    darkMode
-                                      ? 'bg-slate-800 border-slate-700 text-emerald-300'
-                                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
-                                  }`}
-                                >
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                                  <Eye className={`w-2.5 h-2.5 shrink-0 ${mutedTextCls}`} />
-                                  <span>Early preview</span>
-                                </span>
-                              </div>
+                          <React.Fragment key={task.id}>
+                            {showDropLineBefore && (
+                              <div className="h-1 rounded-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.75)] my-0.5" />
                             )}
-
-                            <div className="flex items-center gap-1 flex-wrap">
-                              {renderOriginPill(task)}
-                              {(() => {
-                                const ab = getTaskAbCheck(task);
-                                if (!ab) return null;
-                                return (
-                                  <span
-                                    title={`A/B Check — Run A: ${ab.runA} | Run B: ${ab.runB}`}
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-medium whitespace-nowrap ${
-                                      ab.passed
-                                        ? darkMode
-                                          ? 'bg-emerald-950/60 border-emerald-800/70 text-emerald-200'
-                                          : 'bg-emerald-50 border-emerald-200/90 text-emerald-800'
-                                        : darkMode
-                                          ? 'bg-amber-950/60 border-amber-800/70 text-amber-200'
-                                          : 'bg-amber-50 border-amber-200/90 text-amber-900'
-                                    }`}
-                                  >
-                                    <GitCompare className="w-2.5 h-2.5 shrink-0" />
-                                    <span>A/B · {ab.divergence}</span>
-                                  </span>
-                                );
-                              })()}
-                            </div>
-
                             <div
-                              className={`flex items-center justify-between gap-1.5 text-[11px] ${
-                                darkMode ? 'text-slate-300' : 'text-[#4b5563]'
+                              role="button"
+                              tabIndex={0}
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData('application/x-kanban-task', task.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                                setDraggingTaskId(task.id);
+                              }}
+                              onDragEnd={() => {
+                                setDraggingTaskId(null);
+                                setDropTarget(null);
+                              }}
+                              onDragOver={(e) => {
+                                if (!draggingTaskId || draggingTaskId === task.id) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const isUpperHalf = e.clientY < rect.top + rect.height / 2;
+                                const nextTask = colTasks[idx + 1];
+                                const beforeId = isUpperHalf ? task.id : nextTask?.id ?? null;
+                                if (
+                                  dropTarget?.column !== col.id ||
+                                  dropTarget.beforeTaskId !== beforeId
+                                ) {
+                                  setDropTarget({ column: col.id, beforeTaskId: beforeId });
+                                }
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const draggedId =
+                                  e.dataTransfer.getData('application/x-kanban-task') ||
+                                  draggingTaskId;
+                                const beforeId =
+                                  dropTarget?.column === col.id ? dropTarget.beforeTaskId : null;
+                                setDraggingTaskId(null);
+                                setDropTarget(null);
+                                if (draggedId && draggedId !== task.id) {
+                                  requestMoveTask(draggedId, col.id, beforeId);
+                                }
+                              }}
+                              onClick={() => {
+                                setSelectedTaskId(task.id);
+                                setFocusedTaskId(task.id);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedTaskId(task.id);
+                                  setFocusedTaskId(task.id);
+                                }
+                              }}
+                              onContextMenu={(e) =>
+                                openContextMenu(e, { kind: 'task', taskId: task.id })
+                              }
+                              onMouseEnter={() => setHoveredTaskId(task.id)}
+                              onMouseLeave={() => setHoveredTaskId(null)}
+                              className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer space-y-2 select-none ${
+                                isDragging ? 'opacity-45' : ''
+                              } ${
+                                isMultiSelected
+                                  ? darkMode
+                                    ? 'bg-indigo-950/60 border-indigo-400 ring-1 ring-indigo-400'
+                                    : 'bg-indigo-50/70 border-indigo-500 ring-1 ring-indigo-500'
+                                  : isSelected
+                                    ? darkMode
+                                      ? 'bg-slate-800 border-white ring-1 ring-white'
+                                      : 'bg-white border-[#111827] ring-1 ring-[#111827] shadow-2xs'
+                                    : isFocused
+                                      ? darkMode
+                                        ? 'bg-slate-800/80 border-sky-400 ring-1 ring-sky-400/70'
+                                        : 'bg-white border-sky-500 ring-1 ring-sky-500/60'
+                                      : darkMode
+                                        ? 'bg-slate-900 border-slate-800 hover:border-slate-600'
+                                        : 'bg-white border-[#e5e7eb] hover:border-[#d1d5db]'
                               }`}
                             >
-                              <span className="inline-flex items-center gap-1.5 truncate">
+                              <div className="flex items-start justify-between gap-1.5">
+                                <div className="flex items-start gap-1.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleTaskSelection(task.id);
+                                    }}
+                                    title="Select task (X)"
+                                    aria-label={
+                                      isMultiSelected
+                                        ? `Deselect ${cleanTitle}`
+                                        : `Select ${cleanTitle}`
+                                    }
+                                    className={`mt-0.5 shrink-0 cursor-pointer transition-colors ${
+                                      isMultiSelected
+                                        ? 'text-indigo-500'
+                                        : darkMode
+                                          ? 'text-slate-600 hover:text-slate-300'
+                                          : 'text-slate-300 hover:text-slate-600'
+                                    }`}
+                                  >
+                                    {isMultiSelected ? (
+                                      <CheckSquare className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Square className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                  <div
+                                    className={`text-[12px] font-semibold leading-snug line-clamp-2 ${
+                                      darkMode ? 'text-slate-100' : 'text-[#111827]'
+                                    }`}
+                                  >
+                                    {cleanTitle}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {elapsedMin !== null && elapsedMin > 15 && (
+                                    <span
+                                      title={`Running for ${elapsedMin} minutes · Open drawer to copy "Wrap up & checkpoint"`}
+                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border text-[10px] font-medium tabular-nums shrink-0 ${
+                                        darkMode
+                                          ? 'bg-amber-950/60 border-amber-700/60 text-amber-300'
+                                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                                      }`}
+                                    >
+                                      <Clock className="w-2.5 h-2.5" />
+                                      <span>{elapsedMin}m</span>
+                                    </span>
+                                  )}
+                                  <GripVertical
+                                    className={`w-3 h-3 opacity-35 shrink-0 ${mutedTextCls}`}
+                                  />
+                                </div>
+                              </div>
+
+                              {isFirstFrame && (
+                                <div className="flex items-center">
+                                  <span
+                                    title="Early verified preview published while the full batch finishes"
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${
+                                      darkMode
+                                        ? 'bg-slate-800 border-slate-700 text-emerald-300'
+                                        : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151]'
+                                    }`}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                    <Eye className={`w-2.5 h-2.5 shrink-0 ${mutedTextCls}`} />
+                                    <span>Early preview</span>
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {renderOriginPill(task)}
+                                {lockedPassByTaskId[task.id] && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                                      darkMode
+                                        ? 'bg-indigo-950/70 border-indigo-600/70 text-indigo-200'
+                                        : 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                                    }`}
+                                  >
+                                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Pass {lockedPassByTaskId[task.id]}</span>
+                                  </span>
+                                )}
+                                {(() => {
+                                  const ab = getTaskAbCheck(task);
+                                  if (!ab) return null;
+                                  return (
+                                    <span
+                                      title={`A/B Check — Run A: ${ab.runA} | Run B: ${ab.runB}`}
+                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-medium whitespace-nowrap ${
+                                        ab.passed
+                                          ? darkMode
+                                            ? 'bg-emerald-950/60 border-emerald-800/70 text-emerald-200'
+                                            : 'bg-emerald-50 border-emerald-200/90 text-emerald-800'
+                                          : darkMode
+                                            ? 'bg-amber-950/60 border-amber-800/70 text-amber-200'
+                                            : 'bg-amber-50 border-amber-200/90 text-amber-900'
+                                      }`}
+                                    >
+                                      <GitCompare className="w-2.5 h-2.5 shrink-0" />
+                                      <span>A/B · {ab.divergence}</span>
+                                    </span>
+                                  );
+                                })()}
+                              </div>
+
+                              <div
+                                className={`flex items-center justify-between gap-1.5 text-[11px] ${
+                                  darkMode ? 'text-slate-300' : 'text-[#4b5563]'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-1.5 truncate">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotCls(
+                                      task.statusTone
+                                    )}`}
+                                  />
+                                  <span className="truncate">
+                                    {stripAudioJargon(task.statusBadge)}
+                                  </span>
+                                </span>
                                 <span
-                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotCls(
-                                    task.statusTone
-                                  )}`}
-                                />
-                                <span className="truncate">{stripAudioJargon(task.statusBadge)}</span>
-                              </span>
-                              <span className={`inline-flex items-center gap-1 shrink-0 tabular-nums ${mutedTextCls}`}>
-                                <Users className="w-3 h-3" />
-                                <span>{task.agents.length}</span>
-                              </span>
+                                  className={`inline-flex items-center gap-1 shrink-0 tabular-nums ${mutedTextCls}`}
+                                >
+                                  <Users className="w-3 h-3" />
+                                  <span>{task.agents.length}</span>
+                                </span>
+                              </div>
                             </div>
-                          </button>
+                          </React.Fragment>
                         );
                       })}
+
+                      {draggingTaskId !== null &&
+                        dropTarget?.column === col.id &&
+                        dropTarget.beforeTaskId === null && (
+                          <div className="h-1 rounded-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.75)] my-0.5" />
+                        )}
+
+                      {colTasks.length === 0 && (
+                        <div
+                          className={`py-6 text-center text-[11px] rounded-lg border border-dashed ${
+                            darkMode
+                              ? 'border-slate-800 text-slate-500'
+                              : 'border-[#d1d5db] text-slate-400'
+                          }`}
+                        >
+                          {hasActiveFilters ? 'No matching tasks' : 'Drop a card here'}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
+
+              {/* Floating Bulk Actions Bar when >= 2 tasks selected */}
+              {selectedTaskIds.length >= 2 && (
+                <div
+                  role="toolbar"
+                  aria-label="Bulk task actions"
+                  className={`absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-xl ${
+                    darkMode
+                      ? 'bg-slate-900 border-slate-600 text-slate-100'
+                      : 'bg-[#111827] border-slate-700 text-white'
+                  }`}
+                >
+                  <span className="text-[11.5px] font-semibold tabular-nums pr-1 border-r border-slate-600">
+                    {selectedTaskIds.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleBulkMoveToDone}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>Move to Done</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkRequestChanges}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <MessageSquarePlus className="w-3 h-3" />
+                    <span>Request Changes</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTaskIds([])}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition-colors cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Clear Selection</span>
+                  </button>
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -1433,9 +2691,11 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               darkMode ? 'border-slate-800' : 'border-[#e5e7eb]'
             }`}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[12.5px] font-semibold">Pixel Studio Floor</span>
-              <span className={`text-[11px] ${mutedTextCls}`}>Live studio team</span>
+              <span className={`text-[11px] ${mutedTextCls}`}>
+                Click a room to filter · Right-click a worker
+              </span>
               {selectedWorker && (
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-medium ${
@@ -1448,6 +2708,23 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                   <span>Selected: {selectedWorker.name}</span>
                 </span>
               )}
+              {roomFilter && (
+                <button
+                  type="button"
+                  onClick={() => setRoomFilter(null)}
+                  title="Clear room filter"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'bg-indigo-950/70 border-indigo-500/70 text-indigo-200 hover:bg-indigo-900/70'
+                      : 'bg-indigo-50 border-indigo-300 text-indigo-900 hover:bg-indigo-100'
+                  }`}
+                >
+                  <span>
+                    Filtered: {ROOM_ZONES.find((r) => r.id === roomFilter)?.label ?? roomFilter}
+                  </span>
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
               {reviewInboxTasks.length > 0 && (
                 <button
                   type="button"
@@ -1457,7 +2734,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                     setInboxTweakText('');
                     setInboxOpen(true);
                   }}
-                  title="Open Review Inbox to approve or tweak waiting items"
+                  title="Open Review Inbox to approve or tweak waiting items (I)"
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
                     darkMode
                       ? 'bg-amber-950/70 hover:bg-amber-900/70 border-amber-700/70 text-amber-200'
@@ -1470,7 +2747,38 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {/* Chime ON/OFF Toggle */}
+              <button
+                type="button"
+                onClick={handleToggleChime}
+                aria-pressed={chimeEnabled}
+                title={
+                  chimeEnabled
+                    ? 'Soft alert chime is ON for waiting reviews'
+                    : 'Soft alert chime is OFF — click to enable'
+                }
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                  chimeEnabled
+                    ? darkMode
+                      ? 'bg-emerald-950/70 border-emerald-600 text-emerald-200'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : secondaryBtnCls
+                }`}
+              >
+                {chimeEnabled ? (
+                  <>
+                    <Bell className="w-3 h-3 text-emerald-500" />
+                    <span>Chime ON</span>
+                  </>
+                ) : (
+                  <>
+                    <BellOff className="w-3 h-3 opacity-70" />
+                    <span>Chime OFF</span>
+                  </>
+                )}
+              </button>
+
               {/* Rename Worker */}
               {renamingWorker ? (
                 <div
@@ -1608,7 +2916,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
             </div>
           </div>
 
-          {/* Pixel-Art Office Stage with 8 Zero-Overlap Per-Game Room-Mapped Worker Bubbles */}
+          {/* Pixel-Art Office Stage with Clickable Room Zones + 8 Zero-Overlap Worker Bubbles */}
           <div className="flex-1 min-h-0 bg-[#191f28] flex items-center justify-center p-2 overflow-hidden">
             <div className="relative h-full max-w-full aspect-[16/9] rounded-xl overflow-hidden shadow-inner border border-slate-700/60 select-none">
               <img
@@ -1617,13 +2925,54 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                 className="w-full h-full object-cover block"
               />
 
+              {/* Clickable Room Zones (CEO, Engineering, Lounge, QA) to Filter Kanban Board */}
+              {ROOM_ZONES.map((zone) => {
+                const isRoomActive = roomFilter === zone.id;
+                const roomTaskCount = roomTaskIdsByRoom[zone.id].size;
+                return (
+                  <button
+                    key={zone.id}
+                    type="button"
+                    onClick={() => setRoomFilter((prev) => (prev === zone.id ? null : zone.id))}
+                    aria-pressed={isRoomActive}
+                    title={
+                      isRoomActive
+                        ? `Clear ${zone.label} room filter`
+                        : `Filter Kanban board to ${zone.label} room tasks (${roomTaskCount})`
+                    }
+                    style={{
+                      left: `${zone.xPct}%`,
+                      top: `${zone.yPct}%`,
+                      width: `${zone.wPct}%`,
+                      height: `${zone.hPct}%`,
+                    }}
+                    className={`absolute rounded-lg border transition-colors cursor-pointer group ${
+                      isRoomActive
+                        ? 'border-amber-400 bg-amber-400/15 ring-2 ring-amber-400/60 z-[5]'
+                        : 'border-transparent hover:border-white/35 hover:bg-white/5 z-[4]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-tight transition-colors ${
+                        isRoomActive
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : 'bg-slate-950/75 text-slate-200 group-hover:bg-slate-900'
+                      }`}
+                    >
+                      <span>{zone.label}</span>
+                      <span className="opacity-75 tabular-nums">· {roomTaskCount}</span>
+                    </span>
+                  </button>
+                );
+              })}
+
               {/* Zero-Overlap Worker Status Bubbles (100% Per-Game Isolated + Visible Selected Worker Ring) */}
               {(() => {
                 const roomSlots: Record<OfficeWorker['room'], { x: number; y: number }[]> = {
-                  ceo: [{ x: 20, y: 18 }],
+                  ceo: [{ x: 20, y: 24 }],
                   engineering: [
-                    { x: 64, y: 15 },
-                    { x: 87, y: 15 },
+                    { x: 64, y: 18 },
+                    { x: 87, y: 18 },
                     { x: 64, y: 46 },
                     { x: 87, y: 46 },
                   ],
@@ -1658,23 +3007,44 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                     (hoveredTaskId && taskId === hoveredTaskId) ||
                     (selectedTaskId && taskId === selectedTaskId);
                   const isSelectedWorker = w.id === selectedWorkerId;
+                  const isDragOver = dragOverWorkerId === w.id;
                   const customEmote = workerEmotes[w.id];
+                  const cheerText = workerCheers[w.id];
+                  const dropPopup = workerDropPopups[w.id];
 
                   return (
                     <div
                       key={w.id}
                       style={{ left: `${x}%`, top: `${y}%` }}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        handleDropEmoteOnWorker(w.id, e.dataTransfer.files);
+                      onDragOver={(e) => {
+                        if (e.dataTransfer.types.includes('Files')) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (dragOverWorkerId !== w.id) setDragOverWorkerId(w.id);
+                        }
                       }}
-                      onClick={() => {
+                      onDragLeave={() => {
+                        if (dragOverWorkerId === w.id) setDragOverWorkerId(null);
+                      }}
+                      onDrop={(e) => {
+                        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDragOverWorkerId(null);
+                          handleDropEmoteOnWorker(w.id, e.dataTransfer.files);
+                        }
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setSelectedWorkerId(w.id);
                         if (taskId && gameTasks.some((t) => t.id === taskId)) {
                           setSelectedTaskId(taskId);
+                          setFocusedTaskId(taskId);
                         }
                       }}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, { kind: 'worker', workerId: w.id })
+                      }
                       role="button"
                       tabIndex={0}
                       aria-pressed={isSelectedWorker}
@@ -1685,16 +3055,77 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                           setSelectedWorkerId(w.id);
                         }
                       }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all ${
-                        isSelectedWorker
-                          ? 'z-30 scale-[1.06]'
-                          : isHighlighted
-                            ? 'z-20 scale-[1.03]'
-                            : 'z-10 hover:z-20'
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-transform ${
+                        dropPopup
+                          ? 'z-40 scale-[1.06]'
+                          : isSelectedWorker
+                            ? 'z-30 scale-[1.06]'
+                            : isHighlighted
+                              ? 'z-20 scale-[1.03]'
+                              : 'z-10 hover:z-20'
                       }`}
                     >
+                      {/* Temporary Cheer Emote Bubble */}
+                      {cheerText && !dropPopup && (
+                        <div className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-indigo-500 text-white text-[9px] font-bold whitespace-nowrap shadow-lg pointer-events-none flex items-center gap-1 animate-bounce">
+                          <Sparkles className="w-2.5 h-2.5" />
+                          <span>{cheerText}</span>
+                        </div>
+                      )}
+
+                      {/* Temporary Dropped-Image Emote Bubble with Queue as Visual Direction */}
+                      {dropPopup && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-44 rounded-xl border border-indigo-400 bg-slate-900/95 text-white p-2 shadow-2xl space-y-1.5 z-50"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <img
+                              src={dropPopup.imageUrl}
+                              alt={dropPopup.fileName}
+                              className="w-9 h-9 rounded-md object-cover border border-slate-600 shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[9.5px] font-bold text-indigo-300 truncate">
+                                New look dropped!
+                              </div>
+                              <div className="text-[8.5px] text-slate-300 truncate">
+                                {dropPopup.fileName}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWorkerDropPopups((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[w.id];
+                                  return copy;
+                                })
+                              }
+                              aria-label="Dismiss dropped image"
+                              className="p-0.5 rounded text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleQueueWorkerVisualDirection(
+                                w,
+                                dropPopup.imageUrl,
+                                dropPopup.fileName
+                              )
+                            }
+                            className="w-full py-1 px-2 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[9.5px] font-semibold transition-colors cursor-pointer"
+                          >
+                            Queue as visual direction
+                          </button>
+                        </div>
+                      )}
+
                       {/* Bright Glowing Selection Ring + Name Badge when Selected */}
-                      {isSelectedWorker && (
+                      {isSelectedWorker && !cheerText && !dropPopup && (
                         <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-amber-400 text-slate-950 text-[8.5px] font-bold tracking-tight whitespace-nowrap shadow-md pointer-events-none flex items-center gap-1">
                           <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-pulse" />
                           <span>{w.name}</span>
@@ -1703,13 +3134,15 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
 
                       <div
                         className={`flex items-center gap-1.5 px-2 py-0.5 rounded-lg border shadow-md backdrop-blur-sm max-w-[148px] transition-shadow ${
-                          isSelectedWorker
-                            ? 'bg-white border-amber-400 text-[#111827] ring-2 ring-amber-400 shadow-[0_0_0_4px_rgba(251,191,36,0.35),0_0_20px_rgba(251,191,36,0.65)]'
-                            : status === 'needs_boss'
-                              ? 'bg-amber-50/96 border-amber-400 text-amber-950 ring-2 ring-amber-400/40'
-                              : isHighlighted
-                                ? 'bg-white/98 border-slate-500 text-[#111827] ring-2 ring-slate-400/35'
-                                : 'bg-white/94 border-slate-300/90 text-slate-800'
+                          isDragOver
+                            ? 'bg-indigo-50 border-indigo-500 border-dashed text-indigo-950 ring-2 ring-indigo-400'
+                            : isSelectedWorker
+                              ? 'bg-white border-amber-400 text-[#111827] ring-2 ring-amber-400 shadow-[0_0_0_4px_rgba(251,191,36,0.35),0_0_20px_rgba(251,191,36,0.65)]'
+                              : status === 'needs_boss'
+                                ? 'bg-amber-50/96 border-amber-400 text-amber-950 ring-2 ring-amber-400/40'
+                                : isHighlighted
+                                  ? 'bg-white/98 border-slate-500 text-[#111827] ring-2 ring-slate-400/35'
+                                  : 'bg-white/94 border-slate-300/90 text-slate-800'
                         }`}
                       >
                         {customEmote ? (
@@ -2373,7 +3806,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                                   style={{
                                     height: `${Math.max(22, isPlaying ? ((h + i * 19) % 100) : h)}%`,
                                   }}
-                                  className={`flex-1 rounded-full transition-all duration-150 ${
+                                  className={`flex-1 rounded-full transition-[height,background-color] duration-150 ${
                                     isPlaying
                                       ? 'bg-emerald-500 animate-pulse'
                                       : darkMode

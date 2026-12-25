@@ -5,16 +5,19 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   Box,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
   Columns2,
+  Compass,
   Crosshair,
   Eraser,
   Eye,
@@ -26,6 +29,7 @@ import {
   Layers,
   Loader2,
   MapPin,
+  MessageSquarePlus,
   Mic,
   Moon,
   Move3D,
@@ -34,28 +38,43 @@ import {
   Pencil,
   Play,
   Plus,
+  Redo2,
+  RefreshCw,
   RotateCcw,
+  RotateCw,
   Search,
+  SlidersHorizontal,
+  Sparkles,
   Spline,
   Square,
   Sun,
+  Trash2,
   Undo2,
   Volume2,
+  Wrench,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
-import { openMediaLightbox } from '../components/MediaLightbox';
 import { ResizeHandle } from '../components/ResizeHandle';
+import {
+  StudioContextMenu,
+  useContextMenu,
+  type ContextMenuItem,
+} from '../components/StudioContextMenu';
 import {
   getCachedGlbSnapshot,
   getGlbSnapshot,
   type GlbRenderResult,
 } from '../components/glbThumbnailEngine';
+import { useGlobalPaste } from '../hooks/useGlobalPaste';
+import { useReviewTriage } from '../hooks/useReviewTriage';
+import { isEditableTarget, useStudioHistory } from '../hooks/useStudioHistory';
 import type {
   GalleryAssetItem,
   InlinePromptSegment,
+  ReviewQueueAction,
   SoundAssetItem,
   StudioSimulationDataset,
 } from '../types/studio';
@@ -68,14 +87,15 @@ export interface Model3DInspectorTabProps {
   initialMarkupMode?: boolean;
   darkMode: boolean;
   onBackToGallery: () => void;
-  onSelectAsset?: (asset: GalleryAssetItem) => void;
+  onSelectAsset?: (assetId: string) => void;
+  onTriggerUndoToast?: (message: string, undo: () => void) => void;
   onAddToReviewQueue: (item: {
     targetId: string;
     targetName: string;
     tab: 'gallery';
     note: string;
     attachments: { name: string; previewUrl?: string }[];
-    action: 'note' | 'revert';
+    action: ReviewQueueAction;
   }) => void;
 }
 
@@ -313,11 +333,119 @@ function buildPartSilhouetteGeometries(
   return { outlineGeom, surfaceGeom };
 }
 type ShadingMode = 'normal' | 'wireframe' | 'clay';
+type SurfaceInspectMode = 'lit' | 'base-color' | 'surface-detail' | 'shine' | 'metal';
+type CameraPresetId = 'front' | 'back' | 'left' | 'right' | 'top' | 'hero';
 type ModelVersion = 'v1' | 'v2';
 type CompareLayout = 'side-by-side' | 'wipe' | 'ghost';
 type LightingPreset = 'studio' | 'day' | 'night';
 type DossierTab = 'model' | 'animations' | 'sounds' | 'scene';
 type AnimRenderMode = 'textured' | 'clay';
+
+interface CameraSnapshot {
+  pos: [number, number, number];
+  target: [number, number, number];
+}
+
+interface SavedMarkupView {
+  id: string;
+  chipName: string;
+  label: string;
+  kind: DrawStroke['kind'] | 'capture';
+  pinNumber?: number;
+  camera: CameraSnapshot;
+  thumbnailUrl?: string;
+}
+
+type InspectorContextTarget =
+  | { kind: 'part'; part: Selectable3DPart }
+  | { kind: 'viewport' };
+
+const CAMERA_PRESETS: {
+  id: CameraPresetId;
+  keyNum: string;
+  label: string;
+  shortLabel: string;
+  az: number;
+  el: number;
+}[] = [
+  { id: 'front', keyNum: '1', label: 'Front', shortLabel: 'Front', az: 0, el: 0.06 },
+  { id: 'back', keyNum: '2', label: 'Back', shortLabel: 'Back', az: Math.PI, el: 0.06 },
+  { id: 'left', keyNum: '3', label: 'Left', shortLabel: 'Left', az: -Math.PI / 2, el: 0.06 },
+  { id: 'right', keyNum: '4', label: 'Right', shortLabel: 'Right', az: Math.PI / 2, el: 0.06 },
+  { id: 'top', keyNum: '5', label: 'Top', shortLabel: 'Top', az: 0, el: Math.PI * 0.45 },
+  { id: 'hero', keyNum: '6', label: '3/4 Hero', shortLabel: '3/4', az: Math.PI * 0.22, el: 0.18 },
+];
+
+const SURFACE_INSPECT_MODES: {
+  id: SurfaceInspectMode;
+  label: string;
+  description: string;
+}[] = [
+  { id: 'lit', label: 'Lit (Default)', description: 'Full lighting, shadows, and finish' },
+  { id: 'base-color', label: 'Base Color', description: 'Flat paint colors without lighting' },
+  { id: 'surface-detail', label: 'Surface Detail', description: 'Bumps, bevels, and surface angles' },
+  { id: 'shine', label: 'Shine', description: 'Bright = matte, dark = glossy' },
+  { id: 'metal', label: 'Metal', description: 'Bright = metallic, dark = non-metal' },
+];
+
+function createSurfaceOverrideMaterial(
+  origMat: THREE.Material,
+  mode: SurfaceInspectMode
+): THREE.Material {
+  if (mode === 'lit') return origMat;
+  const std = origMat as THREE.MeshStandardMaterial;
+
+  if (mode === 'base-color') {
+    return new THREE.MeshBasicMaterial({
+      map: std.map ?? null,
+      color: std.color ? std.color.clone() : new THREE.Color(0xd1d5db),
+      side: origMat.side,
+      transparent: origMat.transparent,
+      opacity: origMat.opacity,
+    });
+  }
+
+  if (mode === 'surface-detail') {
+    return new THREE.MeshNormalMaterial({
+      normalMap: std.normalMap ?? null,
+      bumpMap: std.bumpMap ?? null,
+      bumpScale: typeof std.bumpScale === 'number' ? std.bumpScale : 1,
+      flatShading: false,
+      side: origMat.side,
+    });
+  }
+
+  if (mode === 'shine') {
+    if (std.roughnessMap) {
+      const rFactor = typeof std.roughness === 'number' ? THREE.MathUtils.clamp(std.roughness, 0.2, 1) : 1;
+      return new THREE.MeshBasicMaterial({
+        map: std.roughnessMap,
+        color: new THREE.Color(rFactor, rFactor, rFactor),
+        side: origMat.side,
+      });
+    }
+    const rVal = typeof std.roughness === 'number' ? THREE.MathUtils.clamp(std.roughness, 0.08, 0.96) : 0.65;
+    return new THREE.MeshBasicMaterial({
+      color: new THREE.Color(rVal, rVal, rVal),
+      side: origMat.side,
+    });
+  }
+
+  // 'metal'
+  if (std.metalnessMap) {
+    const mFactor = typeof std.metalness === 'number' ? THREE.MathUtils.clamp(std.metalness, 0.25, 1) : 1;
+    return new THREE.MeshBasicMaterial({
+      map: std.metalnessMap,
+      color: new THREE.Color(mFactor, mFactor, mFactor),
+      side: origMat.side,
+    });
+  }
+  const mVal = typeof std.metalness === 'number' ? THREE.MathUtils.clamp(std.metalness, 0.06, 0.96) : 0.08;
+  return new THREE.MeshBasicMaterial({
+    color: new THREE.Color(mVal, mVal, mVal),
+    side: origMat.side,
+  });
+}
 type EntityAnimPose =
   | 'dunk'
   | 'block'
@@ -993,6 +1121,7 @@ interface DrawStroke {
   mode: 'pencil' | 'silhouette';
   points: NormPoint[];
   pinNumber?: number;
+  cameraSnapshot?: CameraSnapshot;
   callout?: {
     cx: number;
     cy: number;
@@ -1451,6 +1580,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   darkMode,
   onBackToGallery,
   onSelectAsset,
+  onTriggerUndoToast,
   onAddToReviewQueue,
 }) => {
   const [activeAsset, setActiveAsset] = useState<GalleryAssetItem>(propAsset);
@@ -1468,6 +1598,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   const webglMountRef = useRef<HTMLDivElement | null>(null);
   const image2DRef = useRef<HTMLImageElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const promptContainerRef = useRef<HTMLDivElement | null>(null);
+  const surfaceMenuRef = useRef<HTMLDivElement | null>(null);
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -1488,6 +1620,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     y: 0,
     down: false,
   });
+  const rightClickStartRef = useRef<{ x: number; y: number } | null>(null);
   const shadowLeftRef = useRef<THREE.Mesh | null>(null);
   const shadowRightRef = useRef<THREE.Mesh | null>(null);
   const lightsRef = useRef<{
@@ -1499,8 +1632,28 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
 
   const v2OrigMatsRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(new Map());
   const v1OrigMatsRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(new Map());
+  const v2OrigVisRef = useRef<Map<THREE.Mesh, boolean>>(new Map());
+  const surfaceOverrideMatsRef = useRef<THREE.Material[]>([]);
   const clayMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const ghostMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const defaultFramingRef = useRef<{
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    center: THREE.Vector3;
+    dist: number;
+  } | null>(null);
+  const cameraAnimRef = useRef<{
+    active: boolean;
+    startTime: number;
+    durationMs: number;
+    fromPos: THREE.Vector3;
+    toPos: THREE.Vector3;
+    fromTarget: THREE.Vector3;
+    toTarget: THREE.Vector3;
+  } | null>(null);
+  const captureCompositeSnapshotRef = useRef<
+    (mode: 'init' | 'stroke' | 'capture' | 'update') => string | null
+  >(() => null);
   const baseOffsetsRef = useRef<{
     v2CenterX: number;
     v1CenterX: number;
@@ -1720,12 +1873,15 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     window.setTimeout(() => setQueuedSoundId((cur) => (cur === clip.id ? null : cur)), 2000);
   };
 
-  const handleInspectSibling = (sibling: GalleryAssetItem) => {
-    stopDossierAudio();
-    setActiveAsset(sibling);
-    setDossierTab('model');
-    onSelectAsset?.(sibling);
-  };
+  const handleInspectSibling = useCallback(
+    (sibling: GalleryAssetItem) => {
+      stopDossierAudio();
+      setActiveAsset(sibling);
+      setDossierTab('model');
+      onSelectAsset?.(sibling.id);
+    },
+    [onSelectAsset, stopDossierAudio]
+  );
 
   const [toolMode, setToolMode] = useState<ToolMode>(() =>
     !is3DAsset || initialMarkupMode ? 'pencil' : 'orbit'
@@ -1735,6 +1891,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   const [detectedParts, setDetectedParts] = useState<Selectable3DPart[]>([]);
   const [selectedPartIds, setSelectedPartIds] = useState<string[]>([]);
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
+  const [isolatedPartId, setIsolatedPartId] = useState<string | null>(null);
   const [regionScale, setRegionScale] = useState<RegionScale>('medium');
   const [sixViewSheetUrl, setSixViewSheetUrl] = useState<string | null>(null);
   const [sixViewFlash, setSixViewFlash] = useState<boolean>(false);
@@ -1747,6 +1904,10 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   const [versionMenuOpen, setVersionMenuOpen] = useState<boolean>(false);
   const versionMenuRef = useRef<HTMLDivElement | null>(null);
   const [shadingMode, setShadingMode] = useState<ShadingMode>('normal');
+  const [surfaceMode, setSurfaceMode] = useState<SurfaceInspectMode>('lit');
+  const [surfaceMenuOpen, setSurfaceMenuOpen] = useState<boolean>(false);
+  const [turntableEnabled, setTurntableEnabled] = useState<boolean>(false);
+  const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPresetId | null>('hero');
   const [activeVersion, setActiveVersion] = useState<ModelVersion>('v2');
   const [compareEnabled, setCompareEnabled] = useState<boolean>(false);
   const [compareLayout, setCompareLayout] = useState<CompareLayout>('side-by-side');
@@ -1759,9 +1920,29 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState<number>(0);
   const [is3DReady, setIs3DReady] = useState(false);
 
-  const [strokes, setStrokes] = useState<DrawStroke[]>([]);
+  const [approvedAssetIds, setApprovedAssetIds] = useState<Record<string, boolean>>({});
+  const [savedMarkupViewsByAsset, setSavedMarkupViewsByAsset] = useState<
+    Record<string, SavedMarkupView[]>
+  >({});
+  const [activeMarkupViewId, setActiveMarkupViewId] = useState<string | null>(null);
+
+  const contextMenu = useContextMenu<InspectorContextTarget>();
+
+  const markupHistory = useStudioHistory<DrawStroke[]>([], {
+    scopeId: 'model-3d-markup',
+    enabled: dossierTab === 'model',
+    maxSteps: 50,
+    onUndoToast: () => {
+      requestAnimationFrame(() => captureCompositeSnapshotRef.current('stroke'));
+    },
+    onRedoToast: () => {
+      requestAnimationFrame(() => captureCompositeSnapshotRef.current('stroke'));
+    },
+  });
+  const strokes = markupHistory.state;
   const strokesRef = useRef<DrawStroke[]>([]);
   const drawingStrokeRef = useRef<DrawStroke | null>(null);
   const altLightDragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
@@ -1795,6 +1976,267 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     [asset.id, onUpdateAssetDraft]
   );
 
+  const focusPromptEditor = useCallback(() => {
+    const container = promptContainerRef.current;
+    if (!container) return;
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea');
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      return;
+    }
+    const editables = container.querySelectorAll<HTMLElement>('[contenteditable="true"]');
+    const last = editables.length > 0 ? editables[editables.length - 1] : null;
+    if (last) {
+      last.focus();
+      const range = document.createRange();
+      range.selectNodeContents(last);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  }, []);
+
+  const getCurrentCameraSnapshot = useCallback((): CameraSnapshot | null => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return null;
+    return {
+      pos: [camera.position.x, camera.position.y, camera.position.z],
+      target: [controls.target.x, controls.target.y, controls.target.z],
+    };
+  }, []);
+
+  const flyCameraTo = useCallback(
+    (toPos: THREE.Vector3, toTarget: THREE.Vector3, durationMs = 420) => {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls) return;
+      cameraAnimRef.current = {
+        active: true,
+        startTime: performance.now(),
+        durationMs,
+        fromPos: camera.position.clone(),
+        toPos: toPos.clone(),
+        fromTarget: controls.target.clone(),
+        toTarget: toTarget.clone(),
+      };
+    },
+    []
+  );
+
+  const resetCameraToDefault = useCallback(() => {
+    const framing = defaultFramingRef.current;
+    if (!framing) return;
+    setActiveCameraPreset('hero');
+    flyCameraTo(framing.pos, framing.target, 420);
+  }, [flyCameraTo]);
+
+  const applyCameraPreset = useCallback(
+    (presetId: CameraPresetId) => {
+      const framing = defaultFramingRef.current;
+      const preset = CAMERA_PRESETS.find((p) => p.id === presetId);
+      if (!framing || !preset) return;
+      const target = framing.target.clone();
+      const d = framing.dist;
+      const horiz = d * Math.cos(preset.el);
+      const pos = new THREE.Vector3(
+        target.x + Math.sin(preset.az) * horiz,
+        target.y + d * Math.sin(preset.el),
+        target.z + Math.cos(preset.az) * horiz
+      );
+      setActiveCameraPreset(presetId);
+      setTurntableEnabled(false);
+      flyCameraTo(pos, target, 420);
+    },
+    [flyCameraTo]
+  );
+
+  const focusCameraOnPart = useCallback(
+    (part: Selectable3DPart) => {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls || part.box.isEmpty()) return;
+      const center = new THREE.Vector3();
+      const sphere = new THREE.Sphere();
+      part.box.getCenter(center);
+      part.box.getBoundingSphere(sphere);
+      const fovRad = THREE.MathUtils.degToRad(camera.fov);
+      const dist = Math.max(0.55, (sphere.radius / Math.sin(fovRad / 2)) * 1.45);
+      const dir = camera.position.clone().sub(controls.target);
+      if (dir.lengthSq() < 1e-6) dir.set(0.3, 0.2, 1);
+      dir.normalize();
+      const toPos = center.clone().addScaledVector(dir, dist);
+      setActiveCameraPreset(null);
+      setTurntableEnabled(false);
+      flyCameraTo(toPos, center, 420);
+    },
+    [flyCameraTo]
+  );
+
+  const currentSavedMarkupViews = useMemo(
+    () => savedMarkupViewsByAsset[asset.id] ?? [],
+    [savedMarkupViewsByAsset, asset.id]
+  );
+
+  const recordMarkupView = useCallback(
+    (entry: SavedMarkupView) => {
+      setSavedMarkupViewsByAsset((prev) => {
+        const list = prev[asset.id] ?? [];
+        const idx = list.findIndex(
+          (item) => item.id === entry.id || item.chipName === entry.chipName
+        );
+        const nextList =
+          idx >= 0
+            ? list.map((item, i) => (i === idx ? { ...item, ...entry } : item))
+            : [...list, entry];
+        return { ...prev, [asset.id]: nextList };
+      });
+    },
+    [asset.id]
+  );
+
+  const flyToMarkupView = useCallback(
+    (view: SavedMarkupView) => {
+      if (!is3DAsset) return;
+      setDossierTab('model');
+      setTurntableEnabled(false);
+      setActiveCameraPreset(null);
+      setActiveMarkupViewId(view.id);
+      flyCameraTo(
+        new THREE.Vector3(...view.camera.pos),
+        new THREE.Vector3(...view.camera.target),
+        460
+      );
+      window.setTimeout(() => {
+        setActiveMarkupViewId((cur) => (cur === view.id ? null : cur));
+      }, 1800);
+    },
+    [flyCameraTo, is3DAsset]
+  );
+
+  const sameGame3DAssets = useMemo(() => {
+    const only3D = dataset.galleryAssets.filter(
+      (a) => a.gameId === asset.gameId && Boolean(a.glbPath)
+    );
+    if (only3D.length > 0 && only3D.some((a) => a.id === asset.id)) return only3D;
+    return dataset.galleryAssets.filter((a) => a.gameId === asset.gameId);
+  }, [dataset.galleryAssets, asset.gameId, asset.id]);
+
+  const handleCycleAsset = useCallback(
+    (dir: 1 | -1) => {
+      if (sameGame3DAssets.length <= 1) return;
+      const idx = sameGame3DAssets.findIndex((a) => a.id === asset.id);
+      if (idx < 0) return;
+      const nextIdx = (idx + dir + sameGame3DAssets.length) % sameGame3DAssets.length;
+      const nextAsset = sameGame3DAssets[nextIdx];
+      if (!nextAsset || nextAsset.id === asset.id) return;
+      stopDossierAudio();
+      setActiveAsset(nextAsset);
+      setDossierTab('model');
+      onSelectAsset?.(nextAsset.id);
+    },
+    [asset.id, onSelectAsset, sameGame3DAssets, stopDossierAudio]
+  );
+
+  const isAssetApproved = approvedAssetIds[asset.id] ?? asset.status === 'approved';
+
+  const handleApproveCurrentAsset = useCallback(() => {
+    const targetId = asset.id;
+    const targetName = asset.name;
+    const prevOverride = approvedAssetIds[targetId];
+    setApprovedAssetIds((prev) => ({ ...prev, [targetId]: true }));
+    onTriggerUndoToast?.(`Approved ${targetName}`, () => {
+      setApprovedAssetIds((prev) => {
+        const next = { ...prev };
+        if (prevOverride === undefined) {
+          delete next[targetId];
+        } else {
+          next[targetId] = prevOverride;
+        }
+        return next;
+      });
+    });
+  }, [approvedAssetIds, asset.id, asset.name, onTriggerUndoToast]);
+
+  // Review Triage: ←/→ cycles 3D assets, A approves current asset, R focuses prompt editor.
+  // Camera reset uses Shift+R or Home (plus double-click on empty viewport) so R never wipes a framed angle.
+  useReviewTriage({
+    enabled: !contextMenu.state.open,
+    onApprove: handleApproveCurrentAsset,
+    onRequestChange: () => {
+      focusPromptEditor();
+    },
+    onNext: () => handleCycleAsset(1),
+    onPrev: () => handleCycleAsset(-1),
+  });
+
+  // Global Paste (Ctrl+V outside editable inputs): attach pasted reference images into active asset prompt draft
+  const handleGlobalPasteFiles = useCallback(
+    (files: File[]) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      const targetFiles = imageFiles.length > 0 ? imageFiles : files;
+      if (targetFiles.length === 0) return;
+
+      const readPromises = targetFiles.map(
+        (file, idx) =>
+          new Promise<InlinePromptSegment>((resolve) => {
+            const fallbackName = `pasted-ref-${Date.now()}-${idx + 1}.png`;
+            const mediaName = file.name && file.name.trim().length > 0 ? file.name : fallbackName;
+            const mediaSize = `${Math.max(1, Math.round(file.size / 1024))} KB`;
+            if (file.type.startsWith('image/')) {
+              const reader = new FileReader();
+              reader.onload = () => {
+                resolve({
+                  type: 'media',
+                  mediaName,
+                  mediaSize,
+                  mediaUrl: typeof reader.result === 'string' ? reader.result : undefined,
+                });
+              };
+              reader.onerror = () => {
+                resolve({ type: 'media', mediaName, mediaSize });
+              };
+              reader.readAsDataURL(file);
+            } else {
+              resolve({ type: 'media', mediaName, mediaSize });
+            }
+          })
+      );
+
+      Promise.all(readPromises).then((added) => {
+        if (added.length === 0) return;
+        const prevSnapshot = promptSegmentsRef.current;
+        updatePromptSegments((prev) => {
+          const next = prev.map((seg) => ({ ...seg }));
+          if (next.length > 0) {
+            const last = next[next.length - 1];
+            if (last.type === 'text') {
+              const txt = last.text ?? '';
+              if (txt.length > 0 && !/\s$/.test(txt)) {
+                last.text = `${txt} `;
+              }
+            } else {
+              next.push({ type: 'text', text: ' ' });
+            }
+          }
+          added.forEach((chip) => {
+            next.push(chip, { type: 'text', text: ' ' });
+          });
+          return next;
+        });
+        onTriggerUndoToast?.(
+          `Attached ${added.length} pasted ${added.length === 1 ? 'reference' : 'references'} to prompt`,
+          () => updatePromptSegments(prevSnapshot)
+        );
+      });
+    },
+    [onTriggerUndoToast, updatePromptSegments]
+  );
+
+  useGlobalPaste(handleGlobalPasteFiles, { enabled: true });
+
   const viewStateRef = useRef({
     activeVersion,
     compareEnabled,
@@ -1802,6 +2244,10 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     wipePct,
     holdingOld,
     shadingMode,
+    surfaceMode,
+    isolatedPartId,
+    detectedParts,
+    turntableEnabled,
     lightingPreset,
     lightAzimuth,
     darkMode,
@@ -1819,6 +2265,10 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       wipePct,
       holdingOld,
       shadingMode,
+      surfaceMode,
+      isolatedPartId,
+      detectedParts,
+      turntableEnabled,
       lightingPreset,
       lightAzimuth,
       darkMode,
@@ -1834,6 +2284,10 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     wipePct,
     holdingOld,
     shadingMode,
+    surfaceMode,
+    isolatedPartId,
+    detectedParts,
+    turntableEnabled,
     lightingPreset,
     lightAzimuth,
     darkMode,
@@ -1857,6 +2311,11 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           : '/assets/last-lantern/concept/01-keyframe-emberfall.png')
     );
     setShadingMode('normal');
+    setSurfaceMode('lit');
+    setSurfaceMenuOpen(false);
+    setTurntableEnabled(false);
+    setActiveCameraPreset('hero');
+    setIsolatedPartId(null);
     setToolMode(!asset.glbPath || initialMarkupMode ? 'pencil' : 'orbit');
     setMarkupShape('draw');
     setDetectedParts([]);
@@ -1878,27 +2337,50 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     setSetActiveFlash(false);
     setLightingPreset('studio');
     setLightAzimuth(0);
+    setLoadError(null);
+    setLoadAttempt(0);
     if (!asset.glbPath) {
       strokesRef.current = [];
-      setStrokes([]);
-      setLoadError(null);
+      markupHistory.reset([]);
       setLoading(false);
       setIs3DReady(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asset, initialMarkupMode]);
 
-  // Keyboard Hold: B to peek at v1 Original (3D assets only)
+  // Keyboard shortcuts for 3D viewport: Hold B (v1 Original), 1-6 camera presets, T turntable, Shift+R / Home reset camera
   useEffect(() => {
     if (!is3DAsset) return;
-    const isEditable = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      const tag = target.tagName.toLowerCase();
-      return tag === 'input' || tag === 'textarea' || target.isContentEditable;
-    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'b' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isEditable(e.target)) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]') !== null) {
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'b' && !e.shiftKey && !e.repeat) {
         setHoldingOld(true);
+        return;
+      }
+      if (dossierTab !== 'model') return;
+
+      if ((e.key === 'Home' || (e.shiftKey && lower === 'r')) && !e.repeat) {
+        e.preventDefault();
+        resetCameraToDefault();
+        return;
+      }
+      if (e.shiftKey) return;
+
+      if (lower === 't' && !e.repeat) {
+        e.preventDefault();
+        setTurntableEnabled((v) => !v);
+        return;
+      }
+      const preset = CAMERA_PRESETS.find((p) => p.keyNum === e.key);
+      if (preset && !e.repeat) {
+        e.preventDefault();
+        applyCameraPreset(preset.id);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -1915,14 +2397,21 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [is3DAsset]);
+  }, [applyCameraPreset, dossierTab, is3DAsset, resetCameraToDefault]);
+
+  const disposeSurfaceOverrideMats = useCallback(() => {
+    if (surfaceOverrideMatsRef.current.length === 0) return;
+    surfaceOverrideMatsRef.current.forEach((m) => m.dispose());
+    surfaceOverrideMatsRef.current = [];
+  }, []);
 
   const applyMaterialsToRoot = useCallback(
     (
       root: THREE.Object3D | null,
       origMap: Map<THREE.Mesh, THREE.Material | THREE.Material[]>,
       mode: ShadingMode,
-      useGhost: boolean
+      useGhost: boolean,
+      surface: SurfaceInspectMode
     ) => {
       if (!root) return;
       if (!clayMatRef.current) {
@@ -1953,6 +2442,20 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           mesh.material = ghostMatRef.current!;
           return;
         }
+        if (surface !== 'lit') {
+          if (Array.isArray(orig)) {
+            const overrides = orig.map((m) => createSurfaceOverrideMaterial(m, surface));
+            overrides.forEach((m) => {
+              if (!orig.includes(m)) surfaceOverrideMatsRef.current.push(m);
+            });
+            mesh.material = overrides;
+          } else {
+            const override = createSurfaceOverrideMaterial(orig, surface);
+            if (override !== orig) surfaceOverrideMatsRef.current.push(override);
+            mesh.material = override;
+          }
+          return;
+        }
         if (mode === 'clay') {
           mesh.material = clayMatRef.current!;
         } else {
@@ -1976,6 +2479,9 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       compareLayout: cmpLayout,
       holdingOld: holdB,
       shadingMode: shade,
+      surfaceMode: surf,
+      isolatedPartId: isoId,
+      detectedParts: partsList,
       lightingPreset: lightPre,
       lightAzimuth: az,
       darkMode: dm,
@@ -1991,6 +2497,9 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     const human = humanRefObj.current;
     const shadowL = shadowLeftRef.current;
     const shadowR = shadowRightRef.current;
+
+    // Dispose previous temporary surface override materials before re-applying
+    disposeSurfaceOverrideMats();
 
     if (scene && renderer && lights) {
       const theme = getLightingTheme(lightPre, dm);
@@ -2025,6 +2534,42 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       lights.fill.intensity = theme.fillInt;
     }
 
+    // Apply or restore per-mesh isolation visibility on v2 root without mutating hidden baseline meshes
+    if (v2 && v2OrigVisRef.current.size > 0) {
+      const isoPart = isoId && dTab === 'model' ? partsList.find((p) => p.id === isoId) : null;
+      if (!isoPart) {
+        v2OrigVisRef.current.forEach((origVis, mesh) => {
+          mesh.visible = origVis;
+        });
+      } else if (isoPart.kind === 'mesh' && isoPart.meshUuid) {
+        v2OrigVisRef.current.forEach((origVis, mesh) => {
+          mesh.visible = origVis && mesh.uuid === isoPart.meshUuid;
+        });
+      } else {
+        // Zone/custom part: hide non-intersecting meshes when multi-mesh, otherwise keep unified mesh visible
+        const visibleMeshes: THREE.Mesh[] = [];
+        const intersecting = new Set<THREE.Mesh>();
+        const tmpBox = new THREE.Box3();
+        v2OrigVisRef.current.forEach((origVis, mesh) => {
+          if (!origVis) return;
+          visibleMeshes.push(mesh);
+          tmpBox.setFromObject(mesh);
+          if (!tmpBox.isEmpty() && tmpBox.intersectsBox(isoPart.box)) {
+            intersecting.add(mesh);
+          }
+        });
+        if (intersecting.size > 0 && intersecting.size < visibleMeshes.length) {
+          v2OrigVisRef.current.forEach((origVis, mesh) => {
+            mesh.visible = origVis && intersecting.has(mesh);
+          });
+        } else {
+          v2OrigVisRef.current.forEach((origVis, mesh) => {
+            mesh.visible = origVis;
+          });
+        }
+      }
+    }
+
     const { v2CenterX, v1CenterX, singleOffsetX, compareSpreadX } = baseOffsetsRef.current;
 
     if (dTab === 'animations') {
@@ -2040,8 +2585,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       }
       if (shadowR) shadowR.visible = false;
       const animShade: ShadingMode = animMode === 'clay' ? 'clay' : 'normal';
-      applyMaterialsToRoot(v2, v2OrigMatsRef.current, animShade, false);
-      applyMaterialsToRoot(v1, v1OrigMatsRef.current, animShade, false);
+      applyMaterialsToRoot(v2, v2OrigMatsRef.current, animShade, false, 'lit');
+      applyMaterialsToRoot(v1, v1OrigMatsRef.current, animShade, false, 'lit');
       return;
     }
 
@@ -2057,8 +2602,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         shadowL.position.x = singleOffsetX;
       }
       if (shadowR) shadowR.visible = false;
-      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false);
-      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false);
+      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false, surf);
+      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false, surf);
       return;
     }
 
@@ -2080,8 +2625,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         shadowR.visible = true;
         shadowR.position.x = compareSpreadX;
       }
-      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false);
-      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false);
+      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false, surf);
+      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false, surf);
     } else if (cmpOn && cmpLayout === 'ghost') {
       if (v2) {
         v2.visible = true;
@@ -2097,8 +2642,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         shadowL.position.x = singleOffsetX;
       }
       if (shadowR) shadowR.visible = false;
-      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false);
-      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, true);
+      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false, surf);
+      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, true, 'lit');
     } else if (cmpOn && cmpLayout === 'wipe') {
       if (v2) {
         v2.visible = true;
@@ -2114,8 +2659,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         shadowL.position.x = singleOffsetX;
       }
       if (shadowR) shadowR.visible = false;
-      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false);
-      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false);
+      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false, surf);
+      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false, surf);
     } else {
       const showV1 = ver === 'v1';
       if (v2) {
@@ -2132,10 +2677,10 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         shadowL.position.x = singleOffsetX;
       }
       if (shadowR) shadowR.visible = false;
-      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false);
-      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false);
+      applyMaterialsToRoot(v2, v2OrigMatsRef.current, shade, false, surf);
+      applyMaterialsToRoot(v1, v1OrigMatsRef.current, shade, false, surf);
     }
-  }, [applyMaterialsToRoot]);
+  }, [applyMaterialsToRoot, disposeSurfaceOverrideMats]);
 
   const renderFrame = useCallback(() => {
     const renderer = rendererRef.current;
@@ -2189,6 +2734,9 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     compareLayout,
     holdingOld,
     shadingMode,
+    surfaceMode,
+    isolatedPartId,
+    detectedParts,
     lightingPreset,
     lightAzimuth,
     darkMode,
@@ -2377,13 +2925,47 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           setCaptureFlash(true);
           window.setTimeout(() => setCaptureFlash(false), 1600);
         }
+        if (is3DAsset && mode !== 'init') {
+          const camSnap = getCurrentCameraSnapshot();
+          const chipName = activeMarkupChipNameRef.current;
+          if (camSnap && chipName) {
+            const latestStroke = strokesRef.current[strokesRef.current.length - 1];
+            const label =
+              mode === 'capture'
+                ? `Angle: ${chipName.replace(/\.(png|jpe?g)$/i, '')}`
+                : latestStroke?.kind === 'pin'
+                  ? `Pin #${latestStroke.pinNumber ?? 1}`
+                  : latestStroke?.callout?.label ||
+                    `Markup ${strokesRef.current.length > 0 ? `#${strokesRef.current.length}` : 'view'}`;
+            recordMarkupView({
+              id: latestStroke?.id || `view-${chipName}`,
+              chipName,
+              label,
+              kind: mode === 'capture' ? 'capture' : latestStroke?.kind ?? 'freehand',
+              pinNumber: latestStroke?.pinNumber,
+              camera: camSnap,
+              thumbnailUrl: dataUrl,
+            });
+          }
+        }
         return dataUrl;
       } catch {
         return null;
       }
     },
-    [asset.id, darkMode, is3DAsset, renderFrame, syncSceneVisuals, updatePromptSegments]
+    [
+      asset.id,
+      darkMode,
+      getCurrentCameraSnapshot,
+      is3DAsset,
+      recordMarkupView,
+      renderFrame,
+      syncSceneVisuals,
+      updatePromptSegments,
+    ]
   );
+
+  captureCompositeSnapshotRef.current = captureCompositeSnapshot;
 
   useEffect(() => {
     redrawOverlay(strokes);
@@ -2393,23 +2975,46 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     if (controlsRef.current) {
       controlsRef.current.enabled =
         dossierTab === 'animations' || toolMode === 'orbit' || toolMode === 'select-part';
+      controlsRef.current.autoRotate = turntableEnabled && dossierTab === 'model';
+      controlsRef.current.autoRotateSpeed = 2.0;
     }
     if (toolMode === 'select-part' && is3DAsset) {
       setPartsTreeOpen(true);
     }
-  }, [toolMode, dossierTab, is3DAsset]);
+  }, [toolMode, dossierTab, is3DAsset, turntableEnabled]);
 
-  // Close scalable version dropdown on outside click
+  // Close scalable version dropdown & Surface popover on outside click / Escape
   useEffect(() => {
-    if (!versionMenuOpen) return;
+    if (!versionMenuOpen && !surfaceMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (versionMenuRef.current && !versionMenuRef.current.contains(e.target as Node)) {
+      if (
+        versionMenuOpen &&
+        versionMenuRef.current &&
+        !versionMenuRef.current.contains(e.target as Node)
+      ) {
         setVersionMenuOpen(false);
+      }
+      if (
+        surfaceMenuOpen &&
+        surfaceMenuRef.current &&
+        !surfaceMenuRef.current.contains(e.target as Node)
+      ) {
+        setSurfaceMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setVersionMenuOpen(false);
+        setSurfaceMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onPointerDown);
-    return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [versionMenuOpen]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [versionMenuOpen, surfaceMenuOpen]);
 
   // Compute combined world Box3 for currently selected (or hovered) 3D parts
   const selectedParts = useMemo(
@@ -2876,7 +3481,14 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.enablePan = true;
-    controls.enabled = toolMode === 'orbit';
+    controls.screenSpacePanning = true;
+    controls.autoRotate = viewStateRef.current.turntableEnabled && viewStateRef.current.dossierTab === 'model';
+    controls.autoRotateSpeed = 2.0;
+    controls.enabled = toolMode === 'orbit' || toolMode === 'select-part';
+    controls.addEventListener('start', () => {
+      cameraAnimRef.current = null;
+      setActiveCameraPreset(null);
+    });
     controls.addEventListener('end', () => {
       angleDirtyRef.current = true;
     });
@@ -3022,10 +3634,12 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         }
 
         v2OrigMatsRef.current.clear();
+        v2OrigVisRef.current.clear();
         root.traverse((obj) => {
           const m = obj as THREE.Mesh;
           if (m.isMesh) {
             v2OrigMatsRef.current.set(m, m.material);
+            v2OrigVisRef.current.set(m, m.visible);
           }
         });
 
@@ -3135,6 +3749,17 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         controls.update();
         camera.updateMatrixWorld(true);
 
+        defaultFramingRef.current = {
+          pos: camera.position.clone(),
+          target: controls.target.clone(),
+          center: finalCenter.clone(),
+          dist,
+        };
+        const initialCamSnapshot: CameraSnapshot = {
+          pos: [camera.position.x, camera.position.y, camera.position.z],
+          target: [controls.target.x, controls.target.y, controls.target.z],
+        };
+
         const focusWorld = new THREE.Vector3(
           finalCenter.x,
           finalBox.min.y + finalSize.y * (isCourt ? 0.55 : isBall ? 0.55 : 0.78),
@@ -3165,6 +3790,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           kind: 'preset_callout',
           mode: 'pencil',
           points: [],
+          cameraSnapshot: initialCamSnapshot,
           callout: {
             cx,
             cy,
@@ -3175,7 +3801,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         };
 
         strokesRef.current = [defaultStroke];
-        setStrokes([defaultStroke]);
+        markupHistory.reset([defaultStroke]);
 
         syncSceneVisuals();
         renderFrame();
@@ -3187,14 +3813,24 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
             if (cancelled) return;
             renderFrame();
             redrawOverlay([defaultStroke]);
-            captureCompositeSnapshot('init');
+            const initThumb = captureCompositeSnapshot('init');
+            const seededChipName =
+              activeMarkupChipNameRef.current || `${asset.id.replace(/^(sh-|ll-)/, '')}-mark.png`;
+            recordMarkupView({
+              id: defaultStroke.id,
+              chipName: seededChipName,
+              label: defaultStroke.callout?.label || 'Focus area',
+              kind: 'preset_callout',
+              camera: initialCamSnapshot,
+              thumbnailUrl: initThumb ?? undefined,
+            });
             setLoading(false);
             setIs3DReady(true);
           });
         });
       } catch {
         if (cancelled) return;
-        setLoadError('Could not load 3D model.');
+        setLoadError('The 3D file failed to load or is temporarily unavailable.');
         setLoading(false);
         setIs3DReady(true);
       }
@@ -3209,6 +3845,18 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       const now = performance.now();
       const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
       lastFrameTime = now;
+
+      const camAnim = cameraAnimRef.current;
+      if (camAnim && camAnim.active) {
+        const rawT = Math.min(1, (now - camAnim.startTime) / Math.max(1, camAnim.durationMs));
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        camera.position.lerpVectors(camAnim.fromPos, camAnim.toPos, ease);
+        controls.target.lerpVectors(camAnim.fromTarget, camAnim.toTarget, ease);
+        if (rawT >= 1) {
+          camAnim.active = false;
+          cameraAnimRef.current = null;
+        }
+      }
 
       const v2 = v2RootRef.current;
       if (v2) {
@@ -3277,6 +3925,10 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       cancelled = true;
       cancelAnimationFrame(rafId);
       resizeObs.disconnect();
+      cameraAnimRef.current = null;
+      defaultFramingRef.current = null;
+      disposeSurfaceOverrideMats();
+      v2OrigVisRef.current.clear();
       controls.dispose();
       controlsRef.current = null;
       v2RootRef.current = null;
@@ -3321,10 +3973,14 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       renderer.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [is3DAsset, glbUrl, rawGlbUrl, asset.id]);
+  }, [is3DAsset, glbUrl, rawGlbUrl, asset.id, loadAttempt]);
 
-  // Alt+Drag anywhere on viewport rotates studio lights; click in Select Part raycasts 3D mesh
+  // Alt+Drag rotates studio lights; right-click tracks drag distance vs clean context menu; Select Part raycasts 3D mesh
   const handleHostPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      rightClickStartRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     if (e.altKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -3342,6 +3998,66 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       partPickPointerRef.current = { x: e.clientX, y: e.clientY, down: true };
     }
   };
+
+  // Double-click on 3D mesh focuses orbit pivot onto hit point; double-click on empty viewport resets camera
+  const handleViewportDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!is3DAsset || (dossierTab !== 'model' && dossierTab !== 'animations')) return;
+      if (!webglMountRef.current?.contains(e.target as Node)) return;
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      const host = viewportHostRef.current;
+      if (!camera || !controls || !host) return;
+
+      const targetRoot =
+        activeVersion === 'v1' && !compareEnabled ? v1RootRef.current : v2RootRef.current;
+      if (!targetRoot) {
+        resetCameraToDefault();
+        return;
+      }
+
+      const rect = host.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
+        -((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
+      );
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObject(targetRoot, true).filter((h) => h.object.visible);
+
+      if (hits.length > 0) {
+        const hitPoint = hits[0].point.clone();
+        const dir = camera.position.clone().sub(controls.target);
+        const curDist = dir.length();
+        const framingDist = defaultFramingRef.current?.dist ?? curDist;
+        const focusDist = Math.max(0.55, Math.min(curDist, framingDist * 0.72));
+        if (dir.lengthSq() < 1e-6) dir.set(0.15, 0.15, 1);
+        dir.normalize();
+        const nextPos = hitPoint.clone().addScaledVector(dir, focusDist);
+        setActiveCameraPreset(null);
+        setTurntableEnabled(false);
+        flyCameraTo(nextPos, hitPoint, 380);
+      } else {
+        resetCameraToDefault();
+      }
+    },
+    [activeVersion, compareEnabled, dossierTab, flyCameraTo, is3DAsset, resetCameraToDefault]
+  );
+
+  // Right-click on 3D viewport opens StudioContextMenu (while allowing right-drag pan cleanly)
+  const handleViewportContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!is3DAsset || dossierTab !== 'model') return;
+      e.preventDefault();
+      const start = rightClickStartRef.current;
+      rightClickStartRef.current = null;
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) {
+        return;
+      }
+      contextMenu.openMenu(e, { kind: 'viewport' });
+    },
+    [contextMenu, dossierTab, is3DAsset]
+  );
 
   const handleHostPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (wipeDraggingRef.current && viewportHostRef.current) {
@@ -3448,16 +4164,18 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
 
     if (toolMode === 'pencil' && markupShape === 'pin') {
       const existingPins = strokesRef.current.filter((s) => s.kind === 'pin').length;
+      const camSnap = is3DAsset ? getCurrentCameraSnapshot() ?? undefined : undefined;
       const pinStroke: DrawStroke = {
         id: `pin-${Date.now()}`,
         kind: 'pin',
         mode: 'pencil',
         points: [pt],
         pinNumber: existingPins + 1,
+        cameraSnapshot: camSnap,
       };
       const next = [...strokesRef.current, pinStroke];
       strokesRef.current = next;
-      setStrokes(next);
+      markupHistory.commit(next, `Add pin #${existingPins + 1}`);
       redrawOverlay(next);
       requestAnimationFrame(() => captureCompositeSnapshot('stroke'));
       return;
@@ -3475,11 +4193,13 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
               ? 'box'
               : 'freehand';
 
+    const camSnap = is3DAsset ? getCurrentCameraSnapshot() ?? undefined : undefined;
     const nextStroke: DrawStroke = {
       id: `stroke-${Date.now()}`,
       kind,
       mode: toolMode,
       points: [pt],
+      cameraSnapshot: camSnap,
     };
     drawingStrokeRef.current = nextStroke;
     redrawOverlay([...strokesRef.current, nextStroke]);
@@ -3512,7 +4232,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     if (cur.points.length >= 2) {
       const next = [...strokesRef.current, cur];
       strokesRef.current = next;
-      setStrokes(next);
+      markupHistory.commit(next, 'Add markup');
       redrawOverlay(next);
       requestAnimationFrame(() => captureCompositeSnapshot('stroke'));
     } else {
@@ -3521,45 +4241,193 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   };
 
   const handleUndo = useCallback(() => {
-    if (strokesRef.current.length === 0) return;
-    const next = strokesRef.current.slice(0, -1);
-    strokesRef.current = next;
-    setStrokes(next);
-    redrawOverlay(next);
-    requestAnimationFrame(() => captureCompositeSnapshot('stroke'));
-  }, [captureCompositeSnapshot, redrawOverlay]);
+    markupHistory.undo();
+  }, [markupHistory]);
+
+  const handleRedo = useCallback(() => {
+    markupHistory.redo();
+  }, [markupHistory]);
 
   const handleClear = useCallback(() => {
     if (strokesRef.current.length === 0) return;
     strokesRef.current = [];
-    setStrokes([]);
+    markupHistory.commit([], 'Clear markups');
     redrawOverlay([]);
     requestAnimationFrame(() => captureCompositeSnapshot('stroke'));
-  }, [captureCompositeSnapshot, redrawOverlay]);
+  }, [captureCompositeSnapshot, markupHistory, redrawOverlay]);
 
-  // Ctrl+Z / Cmd+Z shortcut for 1-by-1 stroke undo
-  useEffect(() => {
-    const isEditable = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      const tag = target.tagName.toLowerCase();
-      return tag === 'input' || tag === 'textarea' || target.isContentEditable;
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === 'z' &&
-        strokesRef.current.length > 0 &&
-        !isEditable(e.target)
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleUndo();
+  const handleToggleIsolatePart = useCallback(
+    (part: Selectable3DPart) => {
+      setIsolatedPartId((cur) => {
+        const nextId = cur === part.id ? null : part.id;
+        if (nextId) {
+          setSelectedPartIds([part.id]);
+          focusCameraOnPart(part);
+        }
+        return nextId;
+      });
+    },
+    [focusCameraOnPart]
+  );
+
+  const handleQueueFixForPart = useCallback(
+    (part: Selectable3DPart) => {
+      const sixView = renderSixViewDataUrl([part]);
+      onAddToReviewQueue({
+        targetId: asset.id,
+        targetName: `${asset.name} · ${part.label}`,
+        tab: 'gallery',
+        note: `Fix and refine ${part.label}${part.meshName ? ` (${part.meshName})` : ''} on ${asset.name}.`,
+        attachments: [
+          {
+            name: `${asset.id}-${part.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`,
+            previewUrl: sixView || capturedSnapshotUrl,
+          },
+        ],
+        action: 'request-change',
+      });
+      setQueueConfirm('note');
+      window.setTimeout(() => setQueueConfirm(null), 2000);
+    },
+    [asset.id, asset.name, capturedSnapshotUrl, onAddToReviewQueue, renderSixViewDataUrl]
+  );
+
+  const handlePromptChipFlyToCapture = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!is3DAsset || currentSavedMarkupViews.length === 0) return;
+      const target = e.target as HTMLElement | null;
+      const chipEl = target?.closest<HTMLElement>('[contenteditable="false"]');
+      if (!chipEl) return;
+      const chipText = (chipEl.textContent || '').trim();
+      const matched = currentSavedMarkupViews.find(
+        (v) => chipText.includes(v.chipName) || chipText.includes(v.label)
+      );
+      if (matched) {
+        flyToMarkupView(matched);
       }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleUndo]);
+    },
+    [currentSavedMarkupViews, flyToMarkupView, is3DAsset]
+  );
+
+  const isolatedPart = useMemo(
+    () => (isolatedPartId ? detectedParts.find((p) => p.id === isolatedPartId) ?? null : null),
+    [detectedParts, isolatedPartId]
+  );
+
+  const contextMenuTitle = useMemo(() => {
+    const t = contextMenu.state.target;
+    if (!t) return undefined;
+    if (t.kind === 'part') return t.part.label;
+    return `${asset.name} · 3D Viewport`;
+  }, [asset.name, contextMenu.state.target]);
+
+  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
+    const t = contextMenu.state.target;
+    if (!t) return [];
+    if (t.kind === 'part') {
+      const part = t.part;
+      const isSolo = isolatedPartId === part.id;
+      return [
+        {
+          id: 'part-focus',
+          label: 'Focus Camera on Part',
+          icon: <Focus className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            setSelectedPartIds((prev) => (prev.includes(part.id) ? prev : [...prev, part.id]));
+            focusCameraOnPart(part);
+          },
+        },
+        {
+          id: 'part-isolate',
+          label: isSolo ? 'Show All Parts' : 'Isolate / Solo Part',
+          icon: <Eye className="w-3.5 h-3.5" />,
+          onSelect: () => handleToggleIsolatePart(part),
+        },
+        {
+          id: 'part-mention',
+          label: 'Add Part Mention to Prompt',
+          icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+          dividerBefore: true,
+          onSelect: () => {
+            setSelectedPartIds((prev) => (prev.includes(part.id) ? prev : [...prev, part.id]));
+            upsertPartChipInChat(part);
+            focusPromptEditor();
+          },
+        },
+        {
+          id: 'part-queue-fix',
+          label: 'Queue Fix for Part',
+          icon: <Wrench className="w-3.5 h-3.5" />,
+          onSelect: () => handleQueueFixForPart(part),
+        },
+      ];
+    }
+
+    // 3D viewport context menu
+    return [
+      {
+        id: 'vp-reset-cam',
+        label: 'Reset Camera',
+        icon: <Compass className="w-3.5 h-3.5" />,
+        shortcut: 'Shift+R',
+        onSelect: () => resetCameraToDefault(),
+      },
+      {
+        id: 'vp-turntable',
+        label: turntableEnabled ? 'Stop Turntable' : 'Toggle Turntable',
+        icon: <RotateCw className="w-3.5 h-3.5" />,
+        shortcut: 'T',
+        onSelect: () => setTurntableEnabled((v) => !v),
+      },
+      ...SURFACE_INSPECT_MODES.map((m, idx) => ({
+        id: `vp-surface-${m.id}`,
+        label: surfaceMode === m.id ? `${m.label} (Active)` : m.label,
+        icon:
+          surfaceMode === m.id ? (
+            <Check className="w-3.5 h-3.5 text-emerald-500" />
+          ) : (
+            <SlidersHorizontal className="w-3.5 h-3.5 opacity-70" />
+          ),
+        dividerBefore: idx === 0,
+        sectionLabel: idx === 0 ? 'Switch Surface View' : undefined,
+        onSelect: () => {
+          setSurfaceMode(m.id);
+          if (m.id !== 'lit') setShadingMode('normal');
+        },
+      })),
+      {
+        id: 'vp-capture',
+        label: 'Capture Snapshot to Prompt',
+        icon: <Camera className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        onSelect: () => {
+          captureCompositeSnapshot('capture');
+        },
+      },
+      {
+        id: 'vp-clear-markups',
+        label: 'Clear Markups',
+        icon: <Trash2 className="w-3.5 h-3.5" />,
+        danger: true,
+        disabled: strokes.length === 0,
+        onSelect: () => handleClear(),
+      },
+    ];
+  }, [
+    captureCompositeSnapshot,
+    contextMenu.state.target,
+    focusCameraOnPart,
+    focusPromptEditor,
+    handleClear,
+    handleQueueFixForPart,
+    handleToggleIsolatePart,
+    isolatedPartId,
+    resetCameraToDefault,
+    strokes.length,
+    surfaceMode,
+    turntableEnabled,
+    upsertPartChipInChat,
+  ]);
 
   const handleSetV1AsActive = () => {
     setPromotedVersion('v1');
@@ -4040,21 +4908,23 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
                 })}
               </div>
 
-              {/* Optional Humanoit 3D Human Character Editor link (MIT, localhost:5848/editor) */}
-              <a
-                href="http://localhost:5848/editor"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Optional: sculpt body/face/hair/clothes & export rigged .glb in Humanoit (github.com/azakhary/humanoit)"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  darkMode
-                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:border-indigo-400 hover:text-white'
-                    : 'bg-white border-[#e5e7eb] text-[#374151] hover:border-indigo-300 hover:text-indigo-700'
-                }`}
-              >
-                <span>Edit in Humanoit</span>
-                <span aria-hidden="true">↗</span>
-              </a>
+              {/* Optional Humanoit 3D Human Character Editor link (characters only) */}
+              {asset.entityKind === 'character' && (
+                <a
+                  href="http://localhost:5848/editor"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Optional: sculpt body/face/hair/clothes & export rigged .glb in Humanoit (github.com/azakhary/humanoit)"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:border-indigo-400 hover:text-white'
+                      : 'bg-white border-[#e5e7eb] text-[#374151] hover:border-indigo-300 hover:text-indigo-700'
+                  }`}
+                >
+                  <span>Edit in Humanoit</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              )}
             </div>
           ) : (
             <div
@@ -4578,7 +5448,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
             !isBall &&
             !(compareEnabled && compareLayout === 'side-by-side') && (
               <div
-                className={`absolute bottom-20 ${showPartsOutliner ? 'left-[236px]' : 'left-5'} px-2.5 py-1 rounded-md border text-[12px] tabular-nums backdrop-blur-sm transition-all ${
+                className={`absolute bottom-20 ${showPartsOutliner ? 'left-[236px]' : 'left-5'} px-2.5 py-1 rounded-md border text-[12px] tabular-nums backdrop-blur-sm transition-[left,background-color,border-color] ${
                   darkMode
                     ? 'bg-[#0f141e]/80 border-[#253046] text-[#94a3b8]'
                     : 'bg-white/85 border-[#e5e7eb] text-[#4b5563]'
@@ -4613,13 +5483,25 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
             <div className="absolute inset-0 flex items-center justify-center bg-[#f2f4f7]/90 px-6 text-center">
               <div className="max-w-sm">
                 <p className="text-[14px] font-medium text-[#111827]">{loadError}</p>
-                <button
-                  type="button"
-                  onClick={onBackToGallery}
-                  className="mt-3 h-8 px-3 rounded-lg bg-[#111827] text-white text-[13px] font-medium cursor-pointer"
-                >
-                  Back to Gallery
-                </button>
+                <div className="mt-3 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoadError(null);
+                      setLoadAttempt((n) => n + 1);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-[#111827] hover:bg-[#1f2937] text-white text-[13px] font-medium transition-colors cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onBackToGallery}
+                    className="h-8 px-3 rounded-lg border border-[#d1d5db] bg-white hover:bg-[#f8f9fb] text-[#111827] text-[13px] font-medium transition-colors cursor-pointer"
+                  >
+                    Back to Gallery
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -5180,7 +6062,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
                           style={{
                             height: `${Math.max(22, isPlaying ? ((bar + idx * 17) % 100) : bar)}%`,
                           }}
-                          className={`flex-1 rounded-full transition-all duration-200 ${
+                          className={`flex-1 rounded-full transition-[height,background-color] duration-200 ${
                             isPlaying
                               ? 'bg-emerald-500 animate-pulse'
                               : darkMode

@@ -121,7 +121,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
           }`}
         />
         <div
-          className={`relative h-[3px] w-12 rounded-full transition-all ${
+          className={`relative h-[3px] w-12 rounded-full transition-colors ${
             dragging
               ? darkMode
                 ? 'bg-indigo-300 w-16 opacity-100'
@@ -212,7 +212,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
         }`}
       />
       <div
-        className={`relative w-[3px] h-10 rounded-full transition-all ${
+        className={`relative w-[3px] h-10 rounded-full transition-colors ${
           dragging
             ? darkMode
               ? 'bg-indigo-300 h-14 opacity-100'

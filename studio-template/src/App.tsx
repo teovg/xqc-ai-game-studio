@@ -1157,6 +1157,8 @@ export default function App() {
               setActiveTab('gallery');
             }}
             onAddToReviewQueue={handleAddToReviewQueue}
+            onSelectAsset={(assetId) => setInspected3DAssetId(assetId)}
+            onTriggerUndoToast={triggerUndoToast}
           />
         )}
 
@@ -1166,6 +1168,7 @@ export default function App() {
             activeProject={activeProject}
             darkMode={darkMode}
             onAddToReviewQueue={handleAddToReviewQueue}
+            onTriggerUndoToast={triggerUndoToast}
           />
         )}
 
@@ -1227,6 +1230,7 @@ export default function App() {
             onToggleMasterMute={() => setMasterMuted((v) => !v)}
             darkMode={darkMode}
             onAddToReviewQueue={handleAddToReviewQueue}
+            onTriggerUndoToast={triggerUndoToast}
           />
         )}
         </div>

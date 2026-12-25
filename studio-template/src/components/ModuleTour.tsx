@@ -239,7 +239,7 @@ export const ModuleTour: React.FC<ModuleTourProps> = ({
           setOpen(true);
         }}
         title={`Open quick walkthrough for ${tour.moduleTitle}`}
-        className={`fixed bottom-4 left-4 z-30 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold shadow-md transition-all cursor-pointer ${
+        className={`fixed bottom-4 left-4 z-30 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold shadow-md transition-colors cursor-pointer ${
           darkMode
             ? 'bg-slate-900/95 border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-indigo-400'
             : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-400'

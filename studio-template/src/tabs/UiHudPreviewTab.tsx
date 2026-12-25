@@ -12,14 +12,20 @@ import {
   Coins,
   Columns2,
   Compass,
+  Copy,
+  Crosshair,
   Eye,
+  EyeOff,
   Flame,
   Globe,
   Grid2x2,
   Home,
   Layers,
   LayoutGrid,
+  Lock,
   MapPin,
+  MessageSquarePlus,
+  Monitor,
   MousePointer2,
   Move,
   PanelLeftClose,
@@ -28,6 +34,7 @@ import {
   PenTool,
   Play,
   Plus,
+  Redo2,
   RotateCcw,
   Ruler,
   Search,
@@ -36,17 +43,30 @@ import {
   Trash2,
   Trophy,
   Undo2,
+  Unlock,
   Users,
   Volume2,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
-import type { GameId, GameProjectMeta, InlinePromptSegment } from '../types/studio';
+import type {
+  GameId,
+  GameProjectMeta,
+  InlinePromptSegment,
+  ReviewQueueAction,
+} from '../types/studio';
 import type { StudioTab } from '../components/TopBar';
 import type { AttachedMedia } from '../components/FloatingPromptBox';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
-import { openMediaLightbox } from '../components/MediaLightbox';
 import { ResizeHandle } from '../components/ResizeHandle';
+import {
+  StudioContextMenu,
+  useContextMenu,
+  type ContextMenuItem,
+} from '../components/StudioContextMenu';
+import { useStudioHistory } from '../hooks/useStudioHistory';
+import { useGlobalPaste } from '../hooks/useGlobalPaste';
 import {
   VISION_SIM_OPTIONS,
   getUiChainFromTarget,
@@ -66,7 +86,7 @@ type AddToReviewQueueFn = (entry: {
   tab: StudioTab;
   note: string;
   attachments: AttachedMedia[];
-  action: 'note' | 'revert';
+  action: ReviewQueueAction;
 }) => void;
 
 interface UiHudPreviewTabProps {
@@ -74,6 +94,7 @@ interface UiHudPreviewTabProps {
   activeProject: GameProjectMeta;
   darkMode: boolean;
   onAddToReviewQueue: AddToReviewQueueFn;
+  onTriggerUndoToast?: (message: string, undo: () => void) => void;
 }
 
 type UiScreenId =
@@ -95,6 +116,70 @@ type HudDrawTool = 'freehand' | 'circle' | 'rect' | 'arrow' | 'pin';
 type PickGranularity = 'component' | 'deep';
 type PropagationScope = 'global_consistent' | 'this_screen_only';
 type SidebarTab = 'screens' | 'layers';
+type AspectRatioMode = '16:9' | '21:9' | '16:10';
+
+interface HudHistorySnapshot {
+  widgetOffsets: Record<string, WidgetOffset>;
+  strokesByScreen: Record<string, DrawnStroke[]>;
+}
+
+interface SnapGuideState {
+  x?: number;
+  y?: number;
+  axisLock?: 'x' | 'y';
+  snapBypassed?: boolean;
+}
+
+interface RedlineSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  dist: number;
+  orientation: 'h' | 'v';
+}
+
+interface ContextMenuTarget {
+  elementId: string;
+  widgetId: string;
+  label: string;
+}
+
+const ASPECT_RATIO_OPTIONS: {
+  id: AspectRatioMode;
+  label: string;
+  subtitle: string;
+  aspectClass: string;
+  maxWidthOpen: string;
+  maxWidthClosed: string;
+}[] = [
+  {
+    id: '16:9',
+    label: '16:9',
+    subtitle: 'Standard Widescreen',
+    aspectClass: 'aspect-[16/9]',
+    maxWidthOpen: 'max-w-[900px]',
+    maxWidthClosed: 'max-w-[1040px]',
+  },
+  {
+    id: '21:9',
+    label: '21:9',
+    subtitle: 'Ultrawide',
+    aspectClass: 'aspect-[21/9]',
+    maxWidthOpen: 'max-w-[1040px]',
+    maxWidthClosed: 'max-w-[1160px]',
+  },
+  {
+    id: '16:10',
+    label: '16:10',
+    subtitle: 'Steam Deck / Laptop',
+    aspectClass: 'aspect-[16/10]',
+    maxWidthOpen: 'max-w-[820px]',
+    maxWidthClosed: 'max-w-[940px]',
+  },
+];
+
+const SNAP_THRESHOLD_PX = 7;
 
 type ScreenFlowGroup = 'In-Game HUD' | 'Menus & Overlays' | 'Post-Match / Endgame';
 
@@ -346,7 +431,7 @@ function getDefaultSegmentsForScreen(game: GameId, screen: ScreenDef): InlinePro
         label: 'Gold & Ember Counter',
         pathLabels: ['Gold & Ember Counter'],
       }),
-      { type: 'text', text: ' 20% larger for 1080p stream legibility.' },
+      { type: 'text', text: ' 20% larger so it stays crisp on small screens.' },
     ];
   }
   if (game === 'space-hoops' && screen.id === 'sh-hud') {
@@ -379,7 +464,7 @@ function getDefaultSegmentsForScreen(game: GameId, screen: ScreenDef): InlinePro
       type: 'text',
       text:
         game === 'last-lantern'
-          ? ` on ${screen.label} — keep crisp legibility at 1080p stream scale and warm firelight contrast.`
+          ? ` on ${screen.label} — keep crisp legibility on small screens and warm firelight contrast.`
           : ` on ${screen.label} — keep high-contrast arcade clarity during fast 1v1 play.`,
     },
   ];
@@ -407,6 +492,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   activeProject,
   darkMode,
   onAddToReviewQueue,
+  onTriggerUndoToast,
 }) => {
   const screens = activeGame === 'last-lantern' ? LAST_LANTERN_SCREENS : SPACE_HOOPS_SCREENS;
   const backdrops = activeGame === 'last-lantern' ? LAST_LANTERN_BACKDROPS : SPACE_HOOPS_BACKDROPS;
@@ -423,12 +509,19 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   const [uiState, setUiState] = useState<UiStateMode>('normal');
   const [styleVariant, setStyleVariant] = useState<StyleVariant>('current');
   const [swipeCompare, setSwipeCompare] = useState<boolean>(false);
+  const [mockupCompare, setMockupCompare] = useState<boolean>(false);
   const [swipePct, setSwipePct] = useState<number>(50);
   const [textScaleIdx, setTextScaleIdx] = useState<number>(0);
 
-  // Smart Parent/Child Element Picker + Multi-Select (Studio v6 standard)
+  // Safe Area & Aspect Ratio popover (TV 5% Safe Area + 16:9 / 21:9 / 16:10)
+  const [safeAreaOpen, setSafeAreaOpen] = useState<boolean>(false);
+  const [showSafeArea, setShowSafeArea] = useState<boolean>(false);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('16:9');
+
+  // Smart Parent/Child Element Picker + Multi-Select
   const [pickGranularity, setPickGranularity] = useState<PickGranularity>('component');
   const [ctrlHeld, setCtrlHeld] = useState<boolean>(false);
+  const [altHeld, setAltHeld] = useState<boolean>(false);
   const [selectedIdsByScreen, setSelectedIdsByScreen] = useState<Record<string, string[]>>(() => ({
     'll-hud': getInitialSelectedIdsForScreen('last-lantern', LAST_LANTERN_SCREENS[0]),
     'sh-hud': getInitialSelectedIdsForScreen('space-hoops', SPACE_HOOPS_SCREENS[0]),
@@ -441,16 +534,48 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   const [pulsedElementId, setPulsedElementId] = useState<string | null>(null);
   const [propagation, setPropagation] = useState<PropagationScope>('global_consistent');
 
-  // Pro Inspector Tools popover (Box-Model + WCAG, X-Ray, Color-Vision Simulator)
+  // Inspector Tools popover (Size & Readability, Layout Outlines, Color-Vision Simulator)
   const [toolsOpen, setToolsOpen] = useState<boolean>(false);
-  const [showBoxModel, setShowBoxModel] = useState<boolean>(false);
+  const [showReadabilityPanel, setShowReadabilityPanel] = useState<boolean>(false);
   const [showXRay, setShowXRay] = useState<boolean>(false);
   const [visionSim, setVisionSim] = useState<VisionSimMode>('normal');
+
+  // Widget Lock / Hide state (keyed by `${screenId}:${widgetId}`)
+  const [lockedWidgets, setLockedWidgets] = useState<Record<string, boolean>>({});
+  const [hiddenWidgets, setHiddenWidgets] = useState<Record<string, boolean>>({});
+
+  // Test Hit / State Pulse simulation trigger
+  const [pulseActive, setPulseActive] = useState<boolean>(false);
+  const pulseTimerRef = useRef<number | null>(null);
+
+  // Brief status toast (Undo/Redo, Paste, Copy, Revert)
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setStatusToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+      toastTimerRef.current = null;
+    }, 2000);
+  }, []);
+
+  // Unified Undo/Redo history for BOTH dragged widget positions AND markup strokes
+  const hudHistory = useStudioHistory<HudHistorySnapshot>(
+    { widgetOffsets: {}, strokesByScreen: {} },
+    {
+      scopeId: 'ui-hud-preview',
+      onUndoToast: (label) => showToast(`Undid ${label}`),
+      onRedoToast: (label) => showToast(`Redid ${label}`),
+    }
+  );
+  const widgetOffsets = hudHistory.state.widgetOffsets;
+  const strokesByScreen = hudHistory.state.strokesByScreen;
 
   // Optional Freehand/Shape Markup Draw mode (secondary fallback — starts clean with 0 strokes)
   const [drawToolsExpanded, setDrawToolsExpanded] = useState<boolean>(false);
   const [activeDrawTool, setActiveDrawTool] = useState<HudDrawTool | null>(null);
-  const [strokesByScreen, setStrokesByScreen] = useState<Record<string, DrawnStroke[]>>({});
+  const [inProgressStroke, setInProgressStroke] = useState<DrawnStroke | null>(null);
 
   const [draftsByScreen, setDraftsByScreen] = useState<Record<string, InlinePromptSegment[]>>(
     () => ({
@@ -463,31 +588,40 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   const [showQuickTips, setShowQuickTips] = useState<boolean>(true);
 
   const markupDrawMode = activeDrawTool !== null;
+  const compareActive = swipeCompare || mockupCompare;
   const strokes = strokesByScreen[activeScreenId] ?? [];
 
-  const updateCurrentScreenStrokes = (updater: (prev: DrawnStroke[]) => DrawnStroke[]) => {
-    setStrokesByScreen((prev) => ({
-      ...prev,
-      [activeScreenId]: updater(prev[activeScreenId] ?? []),
-    }));
-  };
-
-  // Drag-to-Reposition Ghost state (keyed by `${screenId}:${widgetId}`)
-  const [widgetOffsets, setWidgetOffsets] = useState<Record<string, WidgetOffset>>({});
+  // Live in-flight drag offset & magnetic snap guides (committed to hudHistory on pointerUp)
+  const [liveDragOffset, setLiveDragOffset] = useState<{
+    key: string;
+    dx: number;
+    dy: number;
+  } | null>(null);
   const [draggingWidgetId, setDraggingWidgetId] = useState<string | null>(null);
+  const [snapGuides, setSnapGuides] = useState<SnapGuideState | null>(null);
+
+  // Context menu for HUD stage widgets & Layers list items
+  const elementContextMenu = useContextMenu<ContextMenuTarget>();
 
   // Live scanned DOM Parent -> Child tree + measured stage rects
   const [uiTree, setUiTree] = useState<ScannedUiTree>({ roots: [], byId: {}, ordered: [] });
   const [measuredRects, setMeasuredRects] = useState<Record<string, UiElementRect>>({});
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const [layoutTick, setLayoutTick] = useState<number>(0);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const toolsPopoverRef = useRef<HTMLDivElement | null>(null);
-  const drawingIdRef = useRef<string | null>(null);
+  const safeAreaPopoverRef = useRef<HTMLDivElement | null>(null);
+  const promptPanelRef = useRef<HTMLDivElement | null>(null);
+  const inProgressStrokeRef = useRef<DrawnStroke | null>(null);
   const swipeDragRef = useRef<boolean>(false);
   const widgetDragRef = useRef<{
     widgetId: string;
+    widgetLabel: string;
     pickedElementId: string;
     shiftKey: boolean;
     key: string;
@@ -495,7 +629,13 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     startY: number;
     origDx: number;
     origDy: number;
+    finalDx: number;
+    finalDy: number;
     moved: boolean;
+    stageWidth: number;
+    stageHeight: number;
+    origBox: { left: number; top: number; width: number; height: number } | null;
+    otherBoxes: { id: string; left: number; top: number; width: number; height: number }[];
   } | null>(null);
 
   const activeScreen = useMemo(
@@ -516,10 +656,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   const effectiveGranularity: PickGranularity = ctrlHeld ? 'deep' : pickGranularity;
 
   const hoveredElementId = useMemo(() => {
-    if (hoveredChain.length === 0 || markupDrawMode || swipeCompare) return null;
+    if (hoveredChain.length === 0 || markupDrawMode || compareActive) return null;
     const clamped = Math.max(0, Math.min(hoveredChain.length - 1, hoverStepIdx));
     return hoveredChain[clamped] ?? null;
-  }, [hoveredChain, hoverStepIdx, markupDrawMode, swipeCompare]);
+  }, [hoveredChain, hoverStepIdx, markupDrawMode, compareActive]);
 
   const activeNode: UiElementNode | null = useMemo(() => {
     if (activeElementId && uiTree.byId[activeElementId]) return uiTree.byId[activeElementId];
@@ -693,6 +833,61 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     [selectedIds, activeScreen.id, activeElementId]
   );
 
+  // Global Ctrl+V screenshot paste attaches reference directly into the HUD change prompt box
+  useGlobalPaste(
+    (files) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      const picked = imageFiles.length > 0 ? imageFiles : files;
+      if (picked.length === 0) return;
+
+      Promise.all(
+        picked.map(
+          (file) =>
+            new Promise<InlinePromptSegment>((resolve) => {
+              const mediaSize = `${Math.max(1, Math.round(file.size / 1024))} KB`;
+              const mediaName = file.name || `pasted-hud-ref-${Date.now()}.png`;
+              if (file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onload = () => {
+                  resolve({
+                    type: 'media',
+                    mediaName,
+                    mediaSize,
+                    mediaUrl: typeof reader.result === 'string' ? reader.result : undefined,
+                  });
+                };
+                reader.onerror = () => resolve({ type: 'media', mediaName, mediaSize });
+                reader.readAsDataURL(file);
+              } else {
+                resolve({ type: 'media', mediaName, mediaSize });
+              }
+            })
+        )
+      ).then((added) => {
+        setDraftsByScreen((prev) => {
+          const current =
+            prev[activeScreen.id] ?? getDefaultSegmentsForScreen(activeGame, activeScreen);
+          return {
+            ...prev,
+            [activeScreen.id]: [...current, ...added, { type: 'text', text: ' ' }],
+          };
+        });
+        showToast(
+          `Attached ${added.length} pasted reference ${added.length === 1 ? 'image' : 'images'} to HUD prompt`
+        );
+      });
+    },
+    { enabled: true, allowWhenEditable: false }
+  );
+
+  // Clean up timers on unmount
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     const nextScreens = activeGame === 'last-lantern' ? LAST_LANTERN_SCREENS : SPACE_HOOPS_SCREENS;
     const nextBackdrops =
@@ -705,32 +900,43 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     setUiState('normal');
     setStyleVariant('current');
     setSwipeCompare(false);
+    setMockupCompare(false);
     setSwipePct(50);
     setTextScaleIdx(0);
     setActiveDrawTool(null);
     setDrawToolsExpanded(false);
+    setInProgressStroke(null);
+    inProgressStrokeRef.current = null;
     setHoveredChain([]);
     setActiveElementId(initialIds[0] ?? nextScreens[0].defaultWidgetId);
     setQueuedNotice(false);
     setPositionQueuedNotice(false);
   }, [activeGame]);
 
-  // Close Tools popover on outside click
+  // Close Tools and Safe Area popovers on outside click
   useEffect(() => {
-    if (!toolsOpen) return;
+    if (!toolsOpen && !safeAreaOpen) return;
     const onDocDown = (e: MouseEvent) => {
-      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(e.target as Node)) {
+      if (toolsOpen && toolsPopoverRef.current && !toolsPopoverRef.current.contains(e.target as Node)) {
         setToolsOpen(false);
+      }
+      if (
+        safeAreaOpen &&
+        safeAreaPopoverRef.current &&
+        !safeAreaPopoverRef.current.contains(e.target as Node)
+      ) {
+        setSafeAreaOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
     return () => document.removeEventListener('mousedown', onDocDown);
-  }, [toolsOpen]);
+  }, [toolsOpen, safeAreaOpen]);
 
-  // Keyboard shortcuts: Ctrl (Deep Select), ArrowUp/Down or [/] (Parent/Child step), Ctrl+Z (Undo stroke), Esc
+  // Keyboard shortcuts: Ctrl (Deep Select), Alt (Spacing Redlines / Snap Bypass), ArrowUp/Down or [/] (Parent/Child step), Esc
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Control') setCtrlHeld(true);
+      if (e.key === 'Alt') setAltHeld(true);
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -745,6 +951,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
           setToolsOpen(false);
           return;
         }
+        if (safeAreaOpen) {
+          setSafeAreaOpen(false);
+          return;
+        }
         if (activeDrawTool !== null) {
           e.preventDefault();
           setActiveDrawTool(null);
@@ -752,7 +962,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
         }
       }
 
-      if (!isEditable && !markupDrawMode && !swipeCompare) {
+      if (!isEditable && !markupDrawMode && !compareActive) {
         // Parent / Child stepping during hover OR after click
         if (e.key === 'ArrowUp' || e.key === '[') {
           if (hoveredChain.length > 1) {
@@ -783,27 +993,19 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
           return;
         }
         if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey) {
-          setShowBoxModel((v) => !v);
+          setShowReadabilityPanel((v) => !v);
           return;
         }
-      }
-
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !isEditable) {
-        setStrokesByScreen((prev) => {
-          const list = prev[activeScreenId] ?? [];
-          if (list.length === 0) return prev;
-          e.preventDefault();
-          return {
-            ...prev,
-            [activeScreenId]: list.slice(0, -1),
-          };
-        });
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'Control') setCtrlHeld(false);
+      if (e.key === 'Alt') setAltHeld(false);
     };
-    const onBlur = () => setCtrlHeld(false);
+    const onBlur = () => {
+      setCtrlHeld(false);
+      setAltHeld(false);
+    };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -814,11 +1016,11 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
       window.removeEventListener('blur', onBlur);
     };
   }, [
-    activeScreenId,
     activeDrawTool,
     toolsOpen,
+    safeAreaOpen,
     markupDrawMode,
-    swipeCompare,
+    compareActive,
     hoveredChain,
     activeNode,
     handleStepParent,
@@ -829,7 +1031,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   useLayoutEffect(() => {
     const scanned = scanUiElementTree(stageRef.current);
     setUiTree(scanned);
-  }, [activeGame, activeScreenId, uiState, styleVariant, swipeCompare, textScaleIdx]);
+  }, [activeGame, activeScreenId, uiState, styleVariant, compareActive, textScaleIdx, hiddenWidgets]);
 
   // Re-measure element bounding boxes when layout, selection, hover, offsets, or resize changes
   useEffect(() => {
@@ -842,14 +1044,17 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
-    if (!stage || swipeCompare) {
+    if (!stage || compareActive) {
       setMeasuredRects({});
       return;
     }
+    const stageRect = stage.getBoundingClientRect();
+    setStageSize({ width: stageRect.width, height: stageRect.height });
+
     const idsToMeasure = new Set<string>();
     for (const id of selectedIds) idsToMeasure.add(id);
     if (hoveredElementId) idsToMeasure.add(hoveredElementId);
-    if (showXRay) {
+    if (showXRay || altHeld) {
       for (const n of uiTree.ordered) idsToMeasure.add(n.id);
     }
     const next: Record<string, UiElementRect> = {};
@@ -862,24 +1067,143 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     selectedIds,
     hoveredElementId,
     showXRay,
+    altHeld,
     uiTree,
     widgetOffsets,
+    liveDragOffset,
     textScaleIdx,
     uiState,
     styleVariant,
-    swipeCompare,
+    compareActive,
+    aspectRatio,
     sidebarOpen,
     sidebarWidth,
     rightPanelWidth,
+    hiddenWidgets,
     layoutTick,
   ]);
 
   const inspectedMetrics: UiElementMetrics | null = useMemo(() => {
-    if (!showBoxModel || swipeCompare) return null;
+    if (!showReadabilityPanel || compareActive) return null;
     const targetId = hoveredElementId || activeNode?.id || selectedIds[selectedIds.length - 1];
     if (!targetId) return null;
     return measureUiElementMetrics(stageRef.current, uiTree.byId[targetId] ?? null);
-  }, [showBoxModel, swipeCompare, hoveredElementId, activeNode, selectedIds, uiTree.byId, layoutTick, textScaleIdx, styleVariant, uiState]);
+  }, [
+    showReadabilityPanel,
+    compareActive,
+    hoveredElementId,
+    activeNode,
+    selectedIds,
+    uiTree.byId,
+    layoutTick,
+    textScaleIdx,
+    styleVariant,
+    uiState,
+  ]);
+
+  // Figma-style Alt+Hover spacing redlines between primary selected element and hovered element / stage edges
+  const spacingRedlines = useMemo<RedlineSegment[]>(() => {
+    if (!altHeld || draggingWidgetId || markupDrawMode || compareActive) return [];
+    const primaryId = activeNode?.id ?? selectedIds[selectedIds.length - 1] ?? null;
+    if (!primaryId) return [];
+    const a = measuredRects[primaryId];
+    if (!a) return [];
+
+    const lines: RedlineSegment[] = [];
+    const b =
+      hoveredElementId && hoveredElementId !== primaryId
+        ? measuredRects[hoveredElementId] ?? null
+        : null;
+
+    if (b) {
+      const aRight = a.left + a.width;
+      const aBottom = a.top + a.height;
+      const bRight = b.left + b.width;
+      const bBottom = b.top + b.height;
+
+      const overlapYStart = Math.max(a.top, b.top);
+      const overlapYEnd = Math.min(aBottom, bBottom);
+      const midY =
+        overlapYEnd > overlapYStart
+          ? (overlapYStart + overlapYEnd) / 2
+          : a.top + a.height / 2;
+
+      const overlapXStart = Math.max(a.left, b.left);
+      const overlapXEnd = Math.min(aRight, bRight);
+      const midX =
+        overlapXEnd > overlapXStart
+          ? (overlapXStart + overlapXEnd) / 2
+          : a.left + a.width / 2;
+
+      // Horizontal gap
+      if (b.left >= aRight) {
+        const dist = Math.round(b.left - aRight);
+        if (dist > 0) lines.push({ x1: aRight, y1: midY, x2: b.left, y2: midY, dist, orientation: 'h' });
+      } else if (a.left >= bRight) {
+        const dist = Math.round(a.left - bRight);
+        if (dist > 0) lines.push({ x1: bRight, y1: midY, x2: a.left, y2: midY, dist, orientation: 'h' });
+      } else {
+        const leftDiff = Math.round(Math.abs(a.left - b.left));
+        if (leftDiff > 0) {
+          lines.push({
+            x1: Math.min(a.left, b.left),
+            y1: a.top + a.height / 2,
+            x2: Math.max(a.left, b.left),
+            y2: a.top + a.height / 2,
+            dist: leftDiff,
+            orientation: 'h',
+          });
+        }
+      }
+
+      // Vertical gap
+      if (b.top >= aBottom) {
+        const dist = Math.round(b.top - aBottom);
+        if (dist > 0) lines.push({ x1: midX, y1: aBottom, x2: midX, y2: b.top, dist, orientation: 'v' });
+      } else if (a.top >= bBottom) {
+        const dist = Math.round(a.top - bBottom);
+        if (dist > 0) lines.push({ x1: midX, y1: bBottom, x2: midX, y2: a.top, dist, orientation: 'v' });
+      } else {
+        const topDiff = Math.round(Math.abs(a.top - b.top));
+        if (topDiff > 0) {
+          lines.push({
+            x1: a.left + a.width / 2,
+            y1: Math.min(a.top, b.top),
+            x2: a.left + a.width / 2,
+            y2: Math.max(a.top, b.top),
+            dist: topDiff,
+            orientation: 'v',
+          });
+        }
+      }
+      return lines;
+    }
+
+    // Otherwise show distance from selected element to all 4 stage edges
+    if (stageSize.width > 0 && stageSize.height > 0) {
+      const cx = a.left + a.width / 2;
+      const cy = a.top + a.height / 2;
+      const leftDist = Math.round(a.left);
+      const rightDist = Math.round(stageSize.width - (a.left + a.width));
+      const topDist = Math.round(a.top);
+      const bottomDist = Math.round(stageSize.height - (a.top + a.height));
+      if (leftDist > 2) lines.push({ x1: 0, y1: cy, x2: a.left, y2: cy, dist: leftDist, orientation: 'h' });
+      if (rightDist > 2) lines.push({ x1: a.left + a.width, y1: cy, x2: stageSize.width, y2: cy, dist: rightDist, orientation: 'h' });
+      if (topDist > 2) lines.push({ x1: cx, y1: 0, x2: cx, y2: a.top, dist: topDist, orientation: 'v' });
+      if (bottomDist > 2) lines.push({ x1: cx, y1: a.top + a.height, x2: cx, y2: stageSize.height, dist: bottomDist, orientation: 'v' });
+    }
+    return lines;
+  }, [
+    altHeld,
+    draggingWidgetId,
+    markupDrawMode,
+    compareActive,
+    activeNode,
+    selectedIds,
+    hoveredElementId,
+    measuredRects,
+    stageSize,
+  ]);
 
   const groupedScreens = useMemo(() => {
     const q = screenSearch.trim().toLowerCase();
@@ -950,60 +1274,97 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     const targetLabel = activeNode?.label ?? selectedWidget?.label ?? activeScreen.label;
 
     if (activeDrawTool === 'pin') {
-      drawingIdRef.current = null;
-      updateCurrentScreenStrokes((prev) => {
-        const nextPinNum = prev.filter((s) => s.kind === 'pin').length + 1;
-        return [
+      inProgressStrokeRef.current = null;
+      setInProgressStroke(null);
+      hudHistory.commit((prev) => {
+        const existing = prev.strokesByScreen[activeScreenId] ?? [];
+        const nextPinNum = existing.filter((s) => s.kind === 'pin').length + 1;
+        return {
           ...prev,
-          {
-            id,
-            kind: 'pin',
-            points: [pt],
-            pinIndex: nextPinNum,
-            tag: `Pin #${nextPinNum}: ${targetLabel}`,
+          strokesByScreen: {
+            ...prev.strokesByScreen,
+            [activeScreenId]: [
+              ...existing,
+              {
+                id,
+                kind: 'pin',
+                points: [pt],
+                pinIndex: nextPinNum,
+                tag: `Pin #${nextPinNum}: ${targetLabel}`,
+              },
+            ],
           },
-        ];
-      });
+        };
+      }, `drop pin on ${targetLabel}`);
       return;
     }
 
-    drawingIdRef.current = id;
-    updateCurrentScreenStrokes((prev) => [
-      ...prev,
-      {
-        id,
-        kind: activeDrawTool,
-        points: [pt, pt],
-        tag: `${activeDrawTool}: ${targetLabel}`,
-      },
-    ]);
+    const nextStroke: DrawnStroke = {
+      id,
+      kind: activeDrawTool,
+      points: [pt, pt],
+      tag: `${activeDrawTool}: ${targetLabel}`,
+    };
+    inProgressStrokeRef.current = nextStroke;
+    setInProgressStroke(nextStroke);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!activeDrawTool || !drawingIdRef.current) return;
+    if (!activeDrawTool || !inProgressStrokeRef.current) return;
     const pt = toSvgCoords(e);
-    const activeId = drawingIdRef.current;
-    updateCurrentScreenStrokes((prev) =>
-      prev.map((s) => {
-        if (s.id !== activeId) return s;
-        if (s.kind === 'freehand') {
-          return { ...s, points: [...s.points, pt] };
-        }
-        return { ...s, points: [s.points[0], pt] };
-      })
-    );
+    const cur = inProgressStrokeRef.current;
+    const updated: DrawnStroke =
+      cur.kind === 'freehand'
+        ? { ...cur, points: [...cur.points, pt] }
+        : { ...cur, points: [cur.points[0], pt] };
+    inProgressStrokeRef.current = updated;
+    setInProgressStroke(updated);
   };
 
   const handlePointerUp = () => {
-    drawingIdRef.current = null;
-  };
-
-  const handleUndoStroke = () => {
-    updateCurrentScreenStrokes((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+    const finished = inProgressStrokeRef.current;
+    if (!finished) return;
+    inProgressStrokeRef.current = null;
+    setInProgressStroke(null);
+    hudHistory.commit(
+      (prev) => ({
+        ...prev,
+        strokesByScreen: {
+          ...prev.strokesByScreen,
+          [activeScreenId]: [...(prev.strokesByScreen[activeScreenId] ?? []), finished],
+        },
+      }),
+      `draw ${finished.kind} markup`
+    );
   };
 
   const handleDeleteStroke = (strokeId: string) => {
-    updateCurrentScreenStrokes((prev) => prev.filter((s) => s.id !== strokeId));
+    hudHistory.commit(
+      (prev) => ({
+        ...prev,
+        strokesByScreen: {
+          ...prev.strokesByScreen,
+          [activeScreenId]: (prev.strokesByScreen[activeScreenId] ?? []).filter(
+            (s) => s.id !== strokeId
+          ),
+        },
+      }),
+      'remove markup'
+    );
+  };
+
+  const handleClearScreenStrokes = () => {
+    if (strokes.length === 0) return;
+    hudHistory.commit(
+      (prev) => ({
+        ...prev,
+        strokesByScreen: {
+          ...prev.strokesByScreen,
+          [activeScreenId]: [],
+        },
+      }),
+      'clear markups'
+    );
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1019,8 +1380,8 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
     const drag = widgetDragRef.current;
     if (drag) {
-      const deltaX = e.clientX - drag.startX;
-      const deltaY = e.clientY - drag.startY;
+      let deltaX = e.clientX - drag.startX;
+      let deltaY = e.clientY - drag.startY;
       if (!drag.moved && Math.hypot(deltaX, deltaY) < 5) return;
       if (!drag.moved) {
         drag.moved = true;
@@ -1028,16 +1389,92 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
         setPositionQueuedNotice(false);
       }
 
-      const clampedDx = Math.max(-280, Math.min(280, drag.origDx + deltaX));
-      const clampedDy = Math.max(-180, Math.min(180, drag.origDy + deltaY));
-      setWidgetOffsets((prev) => ({
-        ...prev,
-        [drag.key]: { dx: clampedDx, dy: clampedDy },
-      }));
+      // Shift locks movement cleanly to X or Y axis
+      let axisLock: 'x' | 'y' | undefined;
+      if (e.shiftKey) {
+        if (Math.abs(deltaX) >= Math.abs(deltaY)) {
+          deltaY = 0;
+          axisLock = 'x';
+        } else {
+          deltaX = 0;
+          axisLock = 'y';
+        }
+      }
+
+      let nextDx = Math.max(-280, Math.min(280, drag.origDx + deltaX));
+      let nextDy = Math.max(-180, Math.min(180, drag.origDy + deltaY));
+      let guideX: number | undefined;
+      let guideY: number | undefined;
+
+      // Magnetic snapping to stage center lines, safe area guides, and neighbor widget edges (Alt disables)
+      if (!e.altKey && drag.origBox && drag.stageWidth > 0 && drag.stageHeight > 0) {
+        const curLeft = drag.origBox.left + (nextDx - drag.origDx);
+        const curTop = drag.origBox.top + (nextDy - drag.origDy);
+        const w = drag.origBox.width;
+        const h = drag.origBox.height;
+
+        const xTargets: number[] = [drag.stageWidth / 2];
+        const yTargets: number[] = [drag.stageHeight / 2];
+        if (showSafeArea) {
+          xTargets.push(drag.stageWidth * 0.05, drag.stageWidth * 0.95);
+          yTargets.push(drag.stageHeight * 0.05, drag.stageHeight * 0.95);
+        }
+        for (const ob of drag.otherBoxes) {
+          xTargets.push(ob.left, ob.left + ob.width / 2, ob.left + ob.width);
+          yTargets.push(ob.top, ob.top + ob.height / 2, ob.top + ob.height);
+        }
+
+        if (axisLock !== 'y') {
+          let bestDiffX = SNAP_THRESHOLD_PX + 1;
+          let snapAdjustX = 0;
+          const myXPoints = [curLeft, curLeft + w / 2, curLeft + w];
+          for (const tx of xTargets) {
+            for (const mx of myXPoints) {
+              const diff = tx - mx;
+              if (Math.abs(diff) < Math.abs(bestDiffX) && Math.abs(diff) <= SNAP_THRESHOLD_PX) {
+                bestDiffX = diff;
+                snapAdjustX = diff;
+                guideX = tx;
+              }
+            }
+          }
+          if (guideX !== undefined) {
+            nextDx = Math.max(-280, Math.min(280, nextDx + snapAdjustX));
+          }
+        }
+
+        if (axisLock !== 'x') {
+          let bestDiffY = SNAP_THRESHOLD_PX + 1;
+          let snapAdjustY = 0;
+          const myYPoints = [curTop, curTop + h / 2, curTop + h];
+          for (const ty of yTargets) {
+            for (const my of myYPoints) {
+              const diff = ty - my;
+              if (Math.abs(diff) < Math.abs(bestDiffY) && Math.abs(diff) <= SNAP_THRESHOLD_PX) {
+                bestDiffY = diff;
+                snapAdjustY = diff;
+                guideY = ty;
+              }
+            }
+          }
+          if (guideY !== undefined) {
+            nextDy = Math.max(-180, Math.min(180, nextDy + snapAdjustY));
+          }
+        }
+      }
+
+      drag.finalDx = nextDx;
+      drag.finalDy = nextDy;
+      setLiveDragOffset({ key: drag.key, dx: nextDx, dy: nextDy });
+      setSnapGuides(
+        guideX !== undefined || guideY !== undefined || axisLock || e.altKey
+          ? { x: guideX, y: guideY, axisLock, snapBypassed: e.altKey }
+          : null
+      );
       return;
     }
 
-    if (markupDrawMode || swipeCompare) {
+    if (markupDrawMode || compareActive) {
       if (hoveredChain.length > 0) setHoveredChain([]);
       return;
     }
@@ -1052,7 +1489,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   };
 
   const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!e.altKey || hoveredChain.length <= 1 || markupDrawMode || swipeCompare) return;
+    if (!e.altKey || hoveredChain.length <= 1 || markupDrawMode || compareActive) return;
     e.preventDefault();
     setHoverStepIdx((idx) =>
       e.deltaY < 0
@@ -1065,11 +1502,26 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     swipeDragRef.current = false;
     const drag = widgetDragRef.current;
     if (drag) {
-      if (!drag.moved) {
+      if (drag.moved) {
+        const committedDx = drag.finalDx;
+        const committedDy = drag.finalDy;
+        hudHistory.commit(
+          (prev) => ({
+            ...prev,
+            widgetOffsets: {
+              ...prev.widgetOffsets,
+              [drag.key]: { dx: committedDx, dy: committedDy },
+            },
+          }),
+          `move ${drag.widgetLabel}`
+        );
+      } else {
         handleSelectElement(drag.pickedElementId, drag.shiftKey);
       }
       widgetDragRef.current = null;
       setDraggingWidgetId(null);
+      setLiveDragOffset(null);
+      setSnapGuides(null);
     }
   };
 
@@ -1077,7 +1529,8 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     e: React.PointerEvent<HTMLElement>,
     widgetId: string
   ) => {
-    if (markupDrawMode || swipeCompare) return;
+    if (e.button !== 0) return;
+    if (markupDrawMode || compareActive) return;
     e.stopPropagation();
 
     const chain = getUiChainFromTarget(e.target);
@@ -1097,9 +1550,30 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     }
 
     const key = `${activeScreen.id}:${widgetId}`;
+    // Locked widgets can still be clicked/selected, but not dragged
+    if (lockedWidgets[key]) {
+      handleSelectElement(pickedElementId, e.shiftKey);
+      return;
+    }
+
     const existing = widgetOffsets[key] ?? { dx: 0, dy: 0 };
+    const widgetLabel =
+      activeScreen.widgets.find((w) => w.id === widgetId)?.label ?? widgetId;
+    const stageEl = stageRef.current;
+    const stageRect = stageEl?.getBoundingClientRect();
+    const origBox = measureUiElementRect(stageEl, widgetId);
+    const otherBoxes: { id: string; left: number; top: number; width: number; height: number }[] = [];
+    if (stageEl) {
+      for (const w of activeScreen.widgets) {
+        if (w.id === widgetId || hiddenWidgets[`${activeScreen.id}:${w.id}`]) continue;
+        const r = measureUiElementRect(stageEl, w.id);
+        if (r) otherBoxes.push(r);
+      }
+    }
+
     widgetDragRef.current = {
       widgetId,
+      widgetLabel,
       pickedElementId,
       shiftKey: e.shiftKey,
       key,
@@ -1107,15 +1581,37 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
       startY: e.clientY,
       origDx: existing.dx,
       origDy: existing.dy,
+      finalDx: existing.dx,
+      finalDy: existing.dy,
       moved: false,
+      stageWidth: stageRect?.width ?? 0,
+      stageHeight: stageRect?.height ?? 0,
+      origBox,
+      otherBoxes,
     };
+  };
+
+  const getEffectiveOffset = (key: string): WidgetOffset => {
+    if (liveDragOffset && liveDragOffset.key === key) {
+      return { dx: liveDragOffset.dx, dy: liveDragOffset.dy };
+    }
+    return widgetOffsets[key] ?? { dx: 0, dy: 0 };
   };
 
   const selectedOffsetKey = selectedWidget ? `${activeScreen.id}:${selectedWidget.id}` : null;
   const selectedOffset: WidgetOffset = selectedOffsetKey
-    ? widgetOffsets[selectedOffsetKey] ?? { dx: 0, dy: 0 }
+    ? getEffectiveOffset(selectedOffsetKey)
     : { dx: 0, dy: 0 };
   const hasMovedSelectedWidget = Math.hypot(selectedOffset.dx, selectedOffset.dy) >= 6;
+
+  const hasAnyMovedOnScreen = useMemo(
+    () =>
+      activeScreen.widgets.some((w) => {
+        const off = widgetOffsets[`${activeScreen.id}:${w.id}`];
+        return off ? Math.hypot(off.dx, off.dy) >= 2 : false;
+      }),
+    [activeScreen, widgetOffsets]
+  );
 
   const handleQueueNewPosition = () => {
     if (!selectedWidget || !hasMovedSelectedWidget) return;
@@ -1141,14 +1637,51 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     setTimeout(() => setPositionQueuedNotice(false), 2200);
   };
 
+  const handleResetWidgetPosition = useCallback(
+    (widgetId: string, label?: string) => {
+      const key = `${activeScreen.id}:${widgetId}`;
+      if (!widgetOffsets[key]) return;
+      hudHistory.commit((prev) => {
+        const nextOffsets = { ...prev.widgetOffsets };
+        delete nextOffsets[key];
+        return { ...prev, widgetOffsets: nextOffsets };
+      }, `reset ${label ?? widgetId} position`);
+      setPositionQueuedNotice(false);
+    },
+    [activeScreen.id, widgetOffsets, hudHistory]
+  );
+
   const handleResetSelectedPosition = () => {
-    if (!selectedOffsetKey) return;
-    setWidgetOffsets((prev) => {
-      const next = { ...prev };
-      delete next[selectedOffsetKey];
-      return next;
-    });
+    if (!selectedWidget) return;
+    handleResetWidgetPosition(selectedWidget.id, selectedWidget.label);
+  };
+
+  const handleResetAllPositions = () => {
+    if (!hasAnyMovedOnScreen) return;
+    hudHistory.commit((prev) => {
+      const nextOffsets = { ...prev.widgetOffsets };
+      for (const w of activeScreen.widgets) {
+        delete nextOffsets[`${activeScreen.id}:${w.id}`];
+      }
+      return { ...prev, widgetOffsets: nextOffsets };
+    }, `reset all ${activeScreen.label} positions`);
     setPositionQueuedNotice(false);
+    showToast('Reset all HUD positions (Ctrl+Z to undo)');
+    onTriggerUndoToast?.(`Reset all ${activeScreen.label} HUD positions`, () => {
+      hudHistory.undo();
+    });
+  };
+
+  const handleTriggerHitPulse = () => {
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    setPulseActive(false);
+    requestAnimationFrame(() => {
+      setPulseActive(true);
+      pulseTimerRef.current = window.setTimeout(() => {
+        setPulseActive(false);
+        pulseTimerRef.current = null;
+      }, 900);
+    });
   };
 
   const handleAddQueue = () => {
@@ -1169,14 +1702,16 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
       .filter((s) => s.type === 'media' && !s.elementId && s.mediaName)
       .map((s) => ({ name: s.mediaName!, previewUrl: s.mediaUrl }));
 
-    // Silent structured element metadata (Studio v6 pattern: clean UI, exact hierarchy/metrics in payload)
+    // Silent structured element metadata (clean UI, exact hierarchy & sizing in payload)
     const selectedMeta = selectedIds
       .map((id) => {
         const node = uiTree.byId[id];
         const m = measureUiElementMetrics(stageRef.current, node ?? null);
         return node
           ? `${node.id} (${node.pathLabels.join(' › ')}${
-              m ? ` · ${m.width}x${m.height}px${m.wcagGrade ? ` · WCAG ${m.wcagGrade} ${m.contrastRatio}:1` : ''}` : ''
+              m
+                ? ` · ${m.width}x${m.height}px${m.contrastRatio !== null ? ` · contrast ${m.contrastRatio}:1` : ''}`
+                : ''
             })`
           : id;
       })
@@ -1210,6 +1745,110 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     setQueuedNotice(true);
     setTimeout(() => setQueuedNotice(false), 2000);
   };
+
+  // Context menu items for right-clicking HUD elements on stage or in Layers list
+  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
+    const target = elementContextMenu.state.target;
+    if (!target) return [];
+    const widgetKey = `${activeScreen.id}:${target.widgetId}`;
+    const isLocked = Boolean(lockedWidgets[widgetKey]);
+    const isHidden = Boolean(hiddenWidgets[widgetKey]);
+    const offset = widgetOffsets[widgetKey];
+    const hasMoved = offset ? Math.hypot(offset.dx, offset.dy) >= 2 : false;
+
+    return [
+      {
+        id: 'focus-select',
+        label: 'Focus / Select Element',
+        icon: <Crosshair className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          handleSelectElement(target.elementId, false);
+          handlePulseElement(target.elementId);
+        },
+      },
+      {
+        id: 'reset-pos',
+        label: 'Reset Element Position',
+        icon: <RotateCcw className="w-3.5 h-3.5" />,
+        disabled: !hasMoved,
+        onSelect: () => handleResetWidgetPosition(target.widgetId, target.label),
+      },
+      {
+        id: 'toggle-lock',
+        label: isLocked ? 'Unlock Position' : 'Lock Position',
+        icon: isLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          setLockedWidgets((prev) => ({ ...prev, [widgetKey]: !prev[widgetKey] }));
+          showToast(isLocked ? `Unlocked ${target.label}` : `Locked ${target.label}`);
+        },
+      },
+      {
+        id: 'toggle-hide',
+        label: isHidden ? 'Show Element' : 'Hide Element',
+        icon: isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          setHiddenWidgets((prev) => ({ ...prev, [widgetKey]: !prev[widgetKey] }));
+          showToast(isHidden ? `Showing ${target.label}` : `Hidden ${target.label}`);
+        },
+      },
+      {
+        id: 'copy-name',
+        label: 'Copy Element Name',
+        icon: <Copy className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        onSelect: () => {
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(target.label).catch(() => {});
+          }
+          showToast(`Copied "${target.label}"`);
+        },
+      },
+      {
+        id: 'request-change',
+        label: 'Request Change in Prompt',
+        icon: <MessageSquarePlus className="w-3.5 h-3.5" />,
+        onSelect: () => {
+          handleSelectElement(target.elementId, false);
+          requestAnimationFrame(() => {
+            const editable = promptPanelRef.current?.querySelector<HTMLElement>(
+              '[contenteditable="true"], textarea'
+            );
+            editable?.focus();
+          });
+        },
+      },
+      {
+        id: 'queue-revert',
+        label: 'Queue Revert',
+        icon: <RotateCcw className="w-3.5 h-3.5" />,
+        danger: true,
+        dividerBefore: true,
+        onSelect: () => {
+          onAddToReviewQueue({
+            targetId: `${activeScreen.id}:${target.elementId}:revert`,
+            targetName: `${target.label} · Revert`,
+            tab: 'ui-hud',
+            note: `[${activeScreen.label} · Revert] Revert "${target.label}" back to its previous approved layout and styling.`,
+            attachments: [],
+            action: 'revert',
+          });
+          showToast(`Queued revert for ${target.label}`);
+        },
+      },
+    ];
+  }, [
+    elementContextMenu.state.target,
+    activeScreen.id,
+    activeScreen.label,
+    lockedWidgets,
+    hiddenWidgets,
+    widgetOffsets,
+    handleSelectElement,
+    handlePulseElement,
+    handleResetWidgetPosition,
+    onAddToReviewQueue,
+    showToast,
+  ]);
 
   const isGamepad = uiState === 'gamepad';
   const isLow = uiState === 'low';
@@ -1246,23 +1885,54 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
     )
   );
 
-  // Reusable wrapper: Drag-to-Reposition Ghost (Before -> Here) + live A-/A+ text scaling + Parent DOM tag
+  // Reusable wrapper: Drag-to-Reposition Ghost (Before -> Here) + live A-/A+ text scaling + Context Menu + Hit Pulse
   const renderDraggableWidget = (
     widgetId: string,
     renderContent: (isGhost: boolean) => React.ReactNode,
     interactive: boolean
   ) => {
     const key = `${activeScreen.id}:${widgetId}`;
-    const offset = widgetOffsets[key] ?? { dx: 0, dy: 0 };
+    const offset = getEffectiveOffset(key);
     const moved = Math.hypot(offset.dx, offset.dy) >= 6;
     const isDragging = draggingWidgetId === widgetId;
+    const isLocked = Boolean(lockedWidgets[key]);
+    const isHidden = Boolean(hiddenWidgets[key]);
     const widgetLabel =
       activeScreen.widgets.find((w) => w.id === widgetId)?.label ?? widgetId;
+
+    // Realistic Hit / State Pulse reaction per widget role (skips motion when reduced motion is preferred)
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const pulseMotionClass = (() => {
+      if (!pulseActive) return '';
+      if (widgetId === 'lantern-health' || widgetId === 'stamina-bar') {
+        return prefersReducedMotion
+          ? 'ring-2 ring-rose-400/90 rounded-lg'
+          : '-translate-x-1 ring-2 ring-rose-400/90 rounded-lg';
+      }
+      if (widgetId === 'gold-counter' || widgetId === 'scoreboard') {
+        return prefersReducedMotion
+          ? 'ring-2 ring-amber-400/90 rounded-xl'
+          : 'scale-[1.06] ring-2 ring-amber-400/90 rounded-xl';
+      }
+      if (widgetId === 'build-bar' || widgetId === 'shot-meter' || widgetId === 'tower-panel') {
+        return prefersReducedMotion
+          ? 'ring-2 ring-sky-400/80 rounded-xl'
+          : 'scale-[1.03] ring-2 ring-sky-400/80 rounded-xl';
+      }
+      if (widgetId === activeScreen.defaultWidgetId) {
+        return prefersReducedMotion
+          ? 'ring-2 ring-amber-400/80 rounded-xl'
+          : 'scale-[1.03] ring-2 ring-amber-400/80 rounded-xl';
+      }
+      return '';
+    })();
 
     return (
       <div className="relative inline-block">
         {/* Soft dimmed ghost left in original spot + subtle dotted arrow Before -> Here */}
-        {moved && (
+        {moved && !isHidden && (
           <>
             <div
               aria-hidden="true"
@@ -1314,19 +1984,196 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
           data-ui-id={interactive ? widgetId : undefined}
           data-ui-label={interactive ? widgetLabel : undefined}
           data-ui-widget={interactive ? widgetId : undefined}
-          onPointerDown={interactive ? (e) => startWidgetPointerDown(e, widgetId) : undefined}
+          onPointerDown={interactive && !isHidden ? (e) => startWidgetPointerDown(e, widgetId) : undefined}
+          onContextMenu={
+            interactive && !compareActive
+              ? (e) => {
+                  const chain = getUiChainFromTarget(e.target);
+                  const elementId =
+                    effectiveGranularity === 'deep' && chain.length > 0 ? chain[0] : widgetId;
+                  const node = uiTree.byId[elementId];
+                  elementContextMenu.openMenu(e, {
+                    elementId,
+                    widgetId,
+                    label: node?.label ?? widgetLabel,
+                  });
+                }
+              : undefined
+          }
           style={{
             transform: moved ? `translate3d(${offset.dx}px, ${offset.dy}px, 0)` : undefined,
           }}
-          className={`${moved ? 'absolute inset-0 z-30' : 'relative z-10'} ${
-            interactive && !markupDrawMode && !swipeCompare
-              ? isDragging
-                ? 'cursor-grabbing'
-                : 'cursor-pointer'
+          className={`${moved ? 'absolute inset-0 z-30' : 'relative z-10'} transition-opacity duration-150 ${
+            isHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          } ${
+            interactive && !markupDrawMode && !compareActive && !isHidden
+              ? isLocked
+                ? 'cursor-default'
+                : isDragging
+                  ? 'cursor-grabbing'
+                  : 'cursor-pointer'
               : ''
           }`}
         >
-          <div style={{ zoom: textScale }}>{renderContent(false)}</div>
+          <div
+            style={{ zoom: textScale }}
+            className={`transition-transform duration-150 ${pulseMotionClass}`}
+          >
+            {renderContent(false)}
+          </div>
+          {interactive && isLocked && !isHidden && !compareActive && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-slate-900/90 border border-amber-400/70 text-amber-300 flex items-center justify-center shadow-sm pointer-events-none"
+            >
+              <Lock className="w-2.5 h-2.5" />
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Stylized Target HUD Mockup layer for the Target HUD Mockup vs Live HUD curtain compare
+  const renderTargetHudMockup = () => {
+    const isLantern = activeGame === 'last-lantern';
+    const frameTone = isLantern
+      ? 'border-amber-300/75 bg-[#1b140d]/80 text-amber-100'
+      : 'border-sky-300/75 bg-[#091224]/80 text-sky-100';
+    const accentBg = isLantern ? 'bg-amber-400/25 border-amber-300/50' : 'bg-sky-400/25 border-sky-300/50';
+    const subTone = isLantern ? 'text-amber-200/80' : 'text-sky-200/80';
+
+    if (activeScreen.id === 'll-hud') {
+      return (
+        <div className="absolute inset-0 p-4 flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-3">
+            <div className={`rounded-xl border-2 border-dashed px-3.5 py-2.5 backdrop-blur-xs ${frameTone}`}>
+              <div className="flex items-center gap-2.5">
+                <div className={`w-7 h-7 rounded-md border flex items-center justify-center ${accentBg}`}>
+                  <Flame className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-[12px] font-semibold tracking-wide">Lantern Flame · Target</div>
+                  <div className="w-[146px] h-2 rounded-full bg-black/40 mt-1 overflow-hidden">
+                    <div className="w-[82%] h-full bg-amber-300 rounded-full" />
+                  </div>
+                </div>
+                <div className="pl-2.5 border-l border-amber-300/35">
+                  <div className={`text-[9.5px] uppercase tracking-wider ${subTone}`}>Wave</div>
+                  <div className="text-[13px] font-bold tabular-nums">6 / 10</div>
+                </div>
+              </div>
+            </div>
+
+            <div className={`rounded-xl border-2 border-dashed px-3.5 py-2.5 backdrop-blur-xs ${frameTone}`}>
+              <div className="flex items-center gap-3">
+                <div>
+                  <div className={`text-[9.5px] uppercase tracking-wider ${subTone}`}>Gold</div>
+                  <div className="text-[15px] font-bold tabular-nums">245</div>
+                </div>
+                <div className="h-6 w-px bg-amber-300/35" />
+                <div>
+                  <div className={`text-[9.5px] uppercase tracking-wider ${subTone}`}>Embers</div>
+                  <div className="text-[15px] font-bold tabular-nums">14</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end pr-3">
+            <div className={`w-[248px] rounded-xl border-2 border-dashed p-3 backdrop-blur-xs ${frameTone}`}>
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold">Bombard Cannon</span>
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${accentBg}`}>
+                  Target Spec
+                </span>
+              </div>
+              <div className={`text-[11px] mt-1 ${subTone}`}>High-contrast primary upgrade CTA</div>
+              <div className="grid grid-cols-2 gap-1.5 mt-2.5">
+                <div className="rounded-md py-1.5 text-center text-[11px] font-bold bg-amber-400 text-[#1b120b]">
+                  Upgrade · 120g
+                </div>
+                <div className="rounded-md py-1.5 text-center text-[11px] font-medium border border-amber-300/45">
+                  Sell · +75g
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-center">
+            <div className={`rounded-xl border-2 border-dashed px-3 py-2 flex items-center gap-2 backdrop-blur-xs ${frameTone}`}>
+              {['Archer 60g', 'Bombard 95g', 'Spire 110g', 'Guard 140g'].map((slot, i) => (
+                <div key={slot} className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium ${accentBg}`}>
+                  [{i + 1}] {slot}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeScreen.id === 'sh-hud') {
+      return (
+        <div className="absolute inset-0 p-4 flex flex-col justify-between">
+          <div className="grid grid-cols-3 items-start gap-3">
+            <div className={`justify-self-start rounded-xl border-2 border-dashed px-3 py-2 backdrop-blur-xs ${frameTone}`}>
+              <div className="text-[11.5px] font-semibold">Guard #7 · Boost Target</div>
+              <div className="w-[126px] h-2 rounded-full bg-black/40 mt-1.5 overflow-hidden">
+                <div className="w-[85%] h-full bg-sky-300 rounded-full" />
+              </div>
+            </div>
+
+            <div className={`justify-self-center rounded-xl border-2 border-dashed px-4 py-2 flex items-center gap-4 backdrop-blur-xs ${frameTone}`}>
+              <div className="text-right">
+                <div className={`text-[10px] ${subTone}`}>Guard #7</div>
+                <div className="text-[20px] font-bold tabular-nums leading-none">14</div>
+              </div>
+              <div className={`px-3 py-1 rounded-lg border text-center ${accentBg}`}>
+                <div className="text-[9.5px] uppercase tracking-wider">Shot Clock</div>
+                <div className="text-[16px] font-bold tabular-nums">11.4</div>
+              </div>
+              <div>
+                <div className={`text-[10px] ${subTone}`}>Mech #21</div>
+                <div className="text-[20px] font-bold tabular-nums leading-none">12</div>
+              </div>
+            </div>
+
+            <div />
+          </div>
+
+          <div className="flex items-end justify-between gap-3">
+            <div className={`rounded-xl border-2 border-dashed px-3 py-2 backdrop-blur-xs ${frameTone}`}>
+              <div className="text-[11px] font-semibold">Shot Release · Green Window</div>
+              <div className="w-[168px] h-2.5 rounded-full bg-black/40 mt-1.5 relative overflow-hidden">
+                <div className="absolute left-[64%] w-[20%] inset-y-0 bg-emerald-300" />
+              </div>
+            </div>
+            <div className={`rounded-xl border-2 border-dashed px-3 py-2 flex items-center gap-2 text-[11px] font-medium backdrop-blur-xs ${frameTone}`}>
+              <span className={`px-2 py-0.5 rounded border ${accentBg}`}>Space · Shoot</span>
+              <span className={`px-2 py-0.5 rounded border ${accentBg}`}>Shift · Dunk</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="absolute inset-0 p-6 flex items-center justify-center">
+        <div className={`w-[420px] rounded-2xl border-2 border-dashed p-5 space-y-3 backdrop-blur-xs ${frameTone}`}>
+          <div className="flex items-center justify-between">
+            <span className="text-[14px] font-semibold">{activeScreen.label} · Target Mockup</span>
+            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${accentBg}`}>
+              Approved Spec
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {activeScreen.widgets.map((w) => (
+              <div key={w.id} className={`rounded-lg border px-2.5 py-2 text-[11.5px] font-medium ${accentBg}`}>
+                {w.label}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -2409,10 +3256,16 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
   const showRightColumn = true;
   const activeToolsCount =
-    (showBoxModel ? 1 : 0) + (showXRay ? 1 : 0) + (visionSim !== 'normal' ? 1 : 0);
+    (showReadabilityPanel ? 1 : 0) + (showXRay ? 1 : 0) + (visionSim !== 'normal' ? 1 : 0);
   const canStepParent = Boolean(activeNode?.parentId);
   const canStepChild = Boolean(activeNode && activeNode.children.length > 0);
   const activeVisionOption = VISION_SIM_OPTIONS.find((v) => v.id === visionSim);
+  const activeAspectOption =
+    ASPECT_RATIO_OPTIONS.find((opt) => opt.id === aspectRatio) ?? ASPECT_RATIO_OPTIONS[0];
+  const allVisibleStrokes = useMemo(
+    () => (inProgressStroke ? [...strokes, inProgressStroke] : strokes),
+    [strokes, inProgressStroke]
+  );
 
   const renderLayerTreeNodes = (nodes: UiElementNode[]): React.ReactNode =>
     nodes.map((node) => {
@@ -2422,12 +3275,15 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
       const hasKids = node.children.length > 0;
       const isCollapsed = Boolean(collapsedLayers[node.id]) && !layerSearch.trim();
       const selIndex = selectedIds.indexOf(node.id);
+      const widgetKey = `${activeScreen.id}:${node.widgetId}`;
+      const isLocked = Boolean(lockedWidgets[widgetKey]);
+      const isHidden = Boolean(hiddenWidgets[widgetKey]);
 
       return (
         <div key={node.id}>
           <div
             onMouseEnter={() => {
-              if (!markupDrawMode && !swipeCompare) {
+              if (!markupDrawMode && !compareActive) {
                 setHoveredChain([node.id]);
                 setHoverStepIdx(0);
               }
@@ -2437,8 +3293,17 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 setHoveredChain([]);
               }
             }}
+            onContextMenu={(e) =>
+              elementContextMenu.openMenu(e, {
+                elementId: node.id,
+                widgetId: node.widgetId,
+                label: node.label,
+              })
+            }
             style={{ paddingLeft: `${6 + node.depth * 13}px` }}
             className={`group flex items-center gap-1 pr-1.5 py-1 rounded-md text-[11.5px] transition-colors ${
+              isHidden ? 'opacity-50' : ''
+            } ${
               isSelected
                 ? darkMode
                   ? 'bg-amber-500/18 text-amber-200 font-medium ring-1 ring-amber-500/45'
@@ -2477,11 +3342,18 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
             <button
               type="button"
               onClick={(e) => handleSelectElement(node.id, e.shiftKey)}
-              title={`${node.pathLabels.join(' › ')} · Click to select, Shift+click for multi-select`}
+              title={`${node.pathLabels.join(' › ')} · Click to select, Shift+click for multi-select, right-click for actions`}
               className="flex-1 min-w-0 text-left truncate cursor-pointer"
             >
               {node.label}
             </button>
+
+            {isLocked && node.depth === 0 && (
+              <Lock className="w-2.5 h-2.5 shrink-0 opacity-70" aria-label="Locked" />
+            )}
+            {isHidden && node.depth === 0 && (
+              <EyeOff className="w-2.5 h-2.5 shrink-0 opacity-70" aria-label="Hidden" />
+            )}
 
             <button
               type="button"
@@ -2885,7 +3757,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
               </div>
             </div>
 
-            {/* Style + Swipe Compare */}
+            {/* Style + Swipe Compare + Target Mockup vs Live */}
             <div className="flex items-center gap-1.5">
               <span className={`text-[11px] font-medium ${mutedTextCls}`}>Style</span>
               <div className={`flex items-center p-0.5 rounded-lg border ${subtleWellCls}`}>
@@ -2894,9 +3766,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                   onClick={() => {
                     setStyleVariant('current');
                     setSwipeCompare(false);
+                    setMockupCompare(false);
                   }}
                   className={`px-2 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
-                    !swipeCompare && styleVariant === 'current'
+                    !compareActive && styleVariant === 'current'
                       ? darkMode
                         ? 'bg-slate-700 text-white font-medium'
                         : 'bg-white text-[#111827] font-medium shadow-2xs ring-1 ring-[#e5e7eb]'
@@ -2910,9 +3783,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                   onClick={() => {
                     setStyleVariant('alt');
                     setSwipeCompare(false);
+                    setMockupCompare(false);
                   }}
                   className={`px-2 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
-                    !swipeCompare && styleVariant === 'alt'
+                    !compareActive && styleVariant === 'alt'
                       ? darkMode
                         ? 'bg-slate-700 text-white font-medium'
                         : 'bg-white text-[#111827] font-medium shadow-2xs ring-1 ring-[#e5e7eb]'
@@ -2923,7 +3797,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSwipeCompare((v) => !v)}
+                  onClick={() => {
+                    setMockupCompare(false);
+                    setSwipeCompare((v) => !v);
+                  }}
                   aria-pressed={swipeCompare}
                   title="Swipe to compare styles side by side"
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
@@ -2936,6 +3813,25 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 >
                   <Columns2 className="w-3 h-3" />
                   <span>Swipe</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSwipeCompare(false);
+                    setMockupCompare((v) => !v);
+                  }}
+                  aria-pressed={mockupCompare}
+                  title="Compare Target HUD Mockup against the Live HUD"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+                    mockupCompare
+                      ? darkMode
+                        ? 'bg-amber-400 text-slate-950 font-semibold'
+                        : 'bg-amber-500 text-white font-medium'
+                      : mutedTextCls
+                  }`}
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Mockup vs Live</span>
                 </button>
               </div>
             </div>
@@ -2975,16 +3871,189 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 A+
               </button>
             </div>
+
+            {/* Test Hit / State Pulse Simulation Trigger */}
+            <button
+              type="button"
+              onClick={handleTriggerHitPulse}
+              title="Trigger a brief hit flash, score pop, and cooldown pulse on the live HUD"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                pulseActive
+                  ? darkMode
+                    ? 'bg-rose-500/20 border-rose-400 text-rose-200'
+                    : 'bg-rose-50 border-rose-300 text-rose-800'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
+              }`}
+            >
+              <Zap className="w-3 h-3 shrink-0" />
+              <span>Test Hit / Pulse</span>
+            </button>
+
+            {/* Undo / Redo + Reset All Positions */}
+            <div className={`flex items-center p-0.5 rounded-lg border shrink-0 ${subtleWellCls}`}>
+              <button
+                type="button"
+                onClick={() => hudHistory.undo()}
+                disabled={!hudHistory.canUndo}
+                title="Undo last layout or markup change (Ctrl+Z)"
+                aria-label="Undo"
+                className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  darkMode ? 'text-slate-200 hover:bg-slate-700' : 'text-[#374151] hover:bg-white'
+                }`}
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => hudHistory.redo()}
+                disabled={!hudHistory.canRedo}
+                title="Redo layout or markup change (Ctrl+Shift+Z)"
+                aria-label="Redo"
+                className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  darkMode ? 'text-slate-200 hover:bg-slate-700' : 'text-[#374151] hover:bg-white'
+                }`}
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+              {hasAnyMovedOnScreen && (
+                <>
+                  <div className={`w-px h-3.5 mx-0.5 ${darkMode ? 'bg-slate-700' : 'bg-[#e5e7eb]'}`} />
+                  <button
+                    type="button"
+                    onClick={handleResetAllPositions}
+                    title="Reset all dragged HUD widget positions on this screen (undoable)"
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      darkMode
+                        ? 'text-amber-200 hover:bg-slate-700'
+                        : 'text-amber-800 hover:bg-white'
+                    }`}
+                  >
+                    <RotateCcw className="w-3 h-3 shrink-0" />
+                    <span>Reset All Positions</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Pro Inspector Tools Popover (Box-Model + WCAG, X-Ray, Vision Sim) */}
+            {/* Safe Area & Aspect Popover (TV 5% Safe Area + 16:9 / 21:9 / 16:10) */}
+            <div ref={safeAreaPopoverRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsOpen(false);
+                  setSafeAreaOpen((v) => !v);
+                }}
+                aria-expanded={safeAreaOpen}
+                title="Preview TV 5% safe area guide and switch screen aspect ratios"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  safeAreaOpen || showSafeArea || aspectRatio !== '16:9'
+                    ? darkMode
+                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-200'
+                      : 'bg-sky-50 border-sky-300 text-sky-900'
+                    : darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
+                }`}
+              >
+                <Monitor className="w-3 h-3 shrink-0" />
+                <span>Safe Area &amp; Aspect</span>
+                {(showSafeArea || aspectRatio !== '16:9') && (
+                  <span className="px-1 rounded-full bg-sky-500/25 text-[9.5px] font-semibold tabular-nums">
+                    {aspectRatio}
+                  </span>
+                )}
+              </button>
+
+              {safeAreaOpen && (
+                <div
+                  className={`absolute right-0 top-full mt-1.5 w-[264px] rounded-xl border shadow-xl p-2.5 space-y-2.5 z-50 ${
+                    darkMode
+                      ? 'bg-slate-900 border-slate-700 text-slate-100'
+                      : 'bg-white border-[#e2e8f0] text-[#111827]'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <span className={`px-1 text-[10.5px] font-semibold uppercase tracking-wider ${mutedTextCls}`}>
+                      Safe Area Guide
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowSafeArea((v) => !v)}
+                      aria-pressed={showSafeArea}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
+                        showSafeArea
+                          ? darkMode
+                            ? 'bg-amber-500/20 text-amber-200 font-medium'
+                            : 'bg-amber-50 text-amber-950 font-medium'
+                          : darkMode
+                            ? 'hover:bg-slate-800 text-slate-200'
+                            : 'hover:bg-[#f3f4f6] text-[#374151]'
+                      }`}
+                    >
+                      <span>TV 5% Safe Area</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          showSafeArea
+                            ? 'bg-amber-500 text-[#1b120b]'
+                            : darkMode
+                              ? 'bg-slate-800 text-slate-400'
+                              : 'bg-[#e5e7eb] text-[#6b7280]'
+                        }`}
+                      >
+                        {showSafeArea ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className={`h-px ${darkMode ? 'bg-slate-800' : 'bg-[#e5e7eb]'}`} />
+
+                  <div className="space-y-1">
+                    <span className={`px-1 text-[10.5px] font-semibold uppercase tracking-wider ${mutedTextCls}`}>
+                      Screen Aspect Ratio
+                    </span>
+                    <div className="space-y-1">
+                      {ASPECT_RATIO_OPTIONS.map((opt) => {
+                        const active = aspectRatio === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setAspectRatio(opt.id)}
+                            className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
+                              active
+                                ? darkMode
+                                  ? 'bg-white text-slate-950 font-semibold'
+                                  : 'bg-[#111827] text-white font-medium'
+                                : darkMode
+                                  ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                                  : 'bg-[#f8f9fb] text-[#374151] hover:bg-[#e5e7eb]/70'
+                            }`}
+                          >
+                            <span className="font-semibold tabular-nums">{opt.label}</span>
+                            <span className="text-[10.5px] opacity-80">{opt.subtitle}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Inspector Tools Popover (Size & Readability, Element Outlines, Vision Simulator) */}
             <div ref={toolsPopoverRef} className="relative">
               <button
                 type="button"
-                onClick={() => setToolsOpen((v) => !v)}
+                onClick={() => {
+                  setSafeAreaOpen(false);
+                  setToolsOpen((v) => !v);
+                }}
                 aria-expanded={toolsOpen}
-                title="Live UI inspector tools: Box-Model + WCAG, X-Ray, Color-Vision"
+                title="Live HUD inspection tools: Size & Readability, Element Outlines, Color-Vision"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   toolsOpen || activeToolsCount > 0
                     ? darkMode
@@ -3018,9 +4087,9 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setShowBoxModel((v) => !v)}
+                      onClick={() => setShowReadabilityPanel((v) => !v)}
                       className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
-                        showBoxModel
+                        showReadabilityPanel
                           ? darkMode
                             ? 'bg-amber-500/20 text-amber-200 font-medium'
                             : 'bg-amber-50 text-amber-950 font-medium'
@@ -3031,7 +4100,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <Ruler className="w-3.5 h-3.5 shrink-0" />
-                        <span>Box-Model + WCAG</span>
+                        <span>Size &amp; Readability</span>
                       </span>
                       <kbd className="text-[10px] opacity-60">M</kbd>
                     </button>
@@ -3050,7 +4119,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <Grid2x2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>X-Ray Borders</span>
+                        <span>Element Outlines</span>
                       </span>
                       <kbd className="text-[10px] opacity-60">X</kbd>
                     </button>
@@ -3101,7 +4170,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
         {/* STAGE + RESIZABLE RIGHT SELECTION COLUMN */}
         <div className="flex-1 min-h-0 flex p-4 overflow-hidden">
-          {/* 16:9 Live Game Preview Frame + Compact Pick / Draw Dock Directly Below */}
+          {/* Live Game Preview Frame + Compact Pick / Draw Dock Directly Below */}
           <main
             className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-3 overflow-hidden ${
               showRightColumn ? 'mr-2' : ''
@@ -3117,8 +4186,8 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
               }}
               onWheel={handleStageWheel}
               className={`relative w-full ${
-                sidebarOpen ? 'max-w-[900px]' : 'max-w-[1040px]'
-              } aspect-video rounded-xl overflow-hidden border shadow-sm select-none ${
+                sidebarOpen ? activeAspectOption.maxWidthOpen : activeAspectOption.maxWidthClosed
+              } ${activeAspectOption.aspectClass} rounded-xl overflow-hidden border shadow-sm select-none ${
                 darkMode ? 'border-slate-700 bg-slate-900' : 'border-[#d1d5db] bg-[#141720]'
               }`}
             >
@@ -3151,40 +4220,44 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
                 <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/50 pointer-events-none" />
 
-                {isLow && (
+                {(isLow || pulseActive) && (
                   <div
-                    className="absolute inset-0 pointer-events-none"
+                    className="absolute inset-0 pointer-events-none transition-opacity duration-200"
                     style={{
-                      boxShadow: 'inset 0 0 84px rgba(220, 38, 38, 0.55)',
+                      boxShadow: pulseActive
+                        ? 'inset 0 0 96px rgba(244, 63, 94, 0.65)'
+                        : 'inset 0 0 84px rgba(220, 38, 38, 0.55)',
                     }}
                   />
                 )}
 
-                {/* HUD Layer(s): Single Style OR True 50/50 Isolated Before/After Swipe Split */}
-                {swipeCompare ? (
+                {/* HUD Layer(s): Single Style OR Swipe Style Compare OR Target HUD Mockup vs Live HUD */}
+                {compareActive ? (
                   <>
-                    {/* Left side: Current style, clipped cleanly on the right & isolated */}
+                    {/* Left side: Target HUD Mockup (if mockupCompare) OR Current style */}
                     <div
                       className="absolute inset-0 pointer-events-none isolate"
                       style={{ clipPath: `inset(0 ${100 - swipePct}% 0 0)` }}
                     >
-                      {renderHudScreens('current', false)}
+                      {mockupCompare ? renderTargetHudMockup() : renderHudScreens('current', false)}
                     </div>
 
-                    {/* Right side: Alt style (Parchment / Glass), clipped cleanly on the left & isolated */}
+                    {/* Right side: Live HUD (if mockupCompare) OR Alt style */}
                     <div
                       className="absolute inset-0 pointer-events-none isolate"
                       style={{ clipPath: `inset(0 0 0 ${swipePct}%)` }}
                     >
-                      {renderHudScreens('alt', false)}
+                      {mockupCompare
+                        ? renderHudScreens(styleVariant, false)
+                        : renderHudScreens('alt', false)}
                     </div>
 
-                    {/* Crisp Swipe Split Labels + Draggable Divider */}
+                    {/* Crisp Curtain Compare Labels + Draggable Divider */}
                     <div className="absolute bottom-3 left-3 pointer-events-none px-2 py-0.5 rounded bg-black/75 text-white text-[10.5px] font-medium z-30">
-                      Current
+                      {mockupCompare ? 'Target HUD Mockup' : 'Current'}
                     </div>
                     <div className="absolute bottom-3 right-3 pointer-events-none px-2 py-0.5 rounded bg-black/75 text-white text-[10.5px] font-medium z-30">
-                      {altStyleLabel}
+                      {mockupCompare ? 'Live HUD' : altStyleLabel}
                     </div>
                     <div
                       style={{ left: `${swipePct}%` }}
@@ -3192,7 +4265,11 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                         e.stopPropagation();
                         swipeDragRef.current = true;
                       }}
-                      title="Drag to compare Current vs alternate style"
+                      title={
+                        mockupCompare
+                          ? 'Drag to compare Target HUD Mockup vs Live HUD'
+                          : 'Drag to compare Current vs alternate style'
+                      }
                       className="absolute inset-y-0 -translate-x-1/2 w-6 flex items-center justify-center cursor-ew-resize z-40"
                     >
                       <div className="w-0.5 h-full bg-white/95 shadow-xs" />
@@ -3206,10 +4283,22 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 )}
               </div>
 
-              {/* LIVE PARENT/CHILD SELECTION + X-RAY + BOX-MODEL OVERLAY */}
-              {!swipeCompare && (
+              {/* TV 5% SAFE AREA GUIDE OVERLAY */}
+              {showSafeArea && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-[5%] border border-dashed border-amber-300/75 rounded-md pointer-events-none z-20"
+                >
+                  <span className="absolute top-1.5 left-2 px-1.5 py-0.5 rounded bg-black/70 text-amber-200 text-[9.5px] font-medium tracking-wide">
+                    TV 5% Safe Area · {aspectRatio}
+                  </span>
+                </div>
+              )}
+
+              {/* LIVE PARENT/CHILD SELECTION + ELEMENT OUTLINES + SNAP GUIDES + ALT+HOVER REDLINES */}
+              {!compareActive && (
                 <div className="absolute inset-0 pointer-events-none z-25">
-                  {/* X-Ray Borders on all discoverable elements */}
+                  {/* Element Outlines on all discoverable elements */}
                   {showXRay &&
                     uiTree.ordered.map((node) => {
                       const r = measuredRects[node.id];
@@ -3227,6 +4316,82 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                         />
                       );
                     })}
+
+                  {/* Magnetic Snap Guide Lines while dragging */}
+                  {snapGuides?.x !== undefined && (
+                    <div
+                      style={{ left: snapGuides.x }}
+                      className="absolute inset-y-0 w-px bg-fuchsia-400 shadow-[0_0_6px_rgba(232,121,249,0.85)]"
+                    />
+                  )}
+                  {snapGuides?.y !== undefined && (
+                    <div
+                      style={{ top: snapGuides.y }}
+                      className="absolute inset-x-0 h-px bg-fuchsia-400 shadow-[0_0_6px_rgba(232,121,249,0.85)]"
+                    />
+                  )}
+                  {(snapGuides?.axisLock || snapGuides?.snapBypassed) && (
+                    <div className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-slate-950/90 border border-fuchsia-400/60 text-fuchsia-200 text-[10px] font-medium shadow-md">
+                      {snapGuides.axisLock
+                        ? `Axis locked (${snapGuides.axisLock.toUpperCase()})`
+                        : 'Snapping off (Alt)'}
+                    </div>
+                  )}
+
+                  {/* Figma-style Alt+Hover Spacing Redlines */}
+                  {spacingRedlines.length > 0 && stageSize.width > 0 && stageSize.height > 0 && (
+                    <svg
+                      width={stageSize.width}
+                      height={stageSize.height}
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    >
+                      {spacingRedlines.map((line, i) => {
+                        const mx = (line.x1 + line.x2) / 2;
+                        const my = (line.y1 + line.y2) / 2;
+                        return (
+                          <g key={`rl-${i}`}>
+                            <line
+                              x1={line.x1}
+                              y1={line.y1}
+                              x2={line.x2}
+                              y2={line.y2}
+                              stroke="#f43f5e"
+                              strokeWidth="1.25"
+                            />
+                            {line.orientation === 'h' ? (
+                              <>
+                                <line x1={line.x1} y1={line.y1 - 4} x2={line.x1} y2={line.y1 + 4} stroke="#f43f5e" strokeWidth="1.25" />
+                                <line x1={line.x2} y1={line.y2 - 4} x2={line.x2} y2={line.y2 + 4} stroke="#f43f5e" strokeWidth="1.25" />
+                              </>
+                            ) : (
+                              <>
+                                <line x1={line.x1 - 4} y1={line.y1} x2={line.x1 + 4} y2={line.y1} stroke="#f43f5e" strokeWidth="1.25" />
+                                <line x1={line.x2 - 4} y1={line.y2} x2={line.x2 + 4} y2={line.y2} stroke="#f43f5e" strokeWidth="1.25" />
+                              </>
+                            )}
+                            <rect
+                              x={mx - 18}
+                              y={my - 8}
+                              width="36"
+                              height="16"
+                              rx="4"
+                              fill="#f43f5e"
+                            />
+                            <text
+                              x={mx}
+                              y={my + 3.5}
+                              textAnchor="middle"
+                              fontSize="9.5"
+                              fontWeight="700"
+                              fill="#ffffff"
+                            >
+                              {line.dist}px
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  )}
 
                   {/* Hover dotted outline + clean human label pill */}
                   {hoveredElementId &&
@@ -3297,7 +4462,6 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                       </div>
                     );
                   })}
-
                 </div>
               )}
 
@@ -3326,7 +4490,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                     <path d="M 0 1 L 9 5 L 0 9 z" fill="#ef4444" />
                   </marker>
                 </defs>
-                {strokes.map((stroke) => {
+                {allVisibleStrokes.map((stroke) => {
                   const clickDeleteProps = !markupDrawMode
                     ? {
                         className: 'pointer-events-auto cursor-pointer hover:opacity-75',
@@ -3465,45 +4629,68 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
               )}
             </div>
 
-            {/* Live Box-Model + WCAG Strip (sits cleanly below the stage so it never covers HUD widgets) */}
-            {showBoxModel && inspectedMetrics && !swipeCompare && (
-              <div
-                className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-1 rounded-xl border text-[11px] tabular-nums shadow-xs max-w-full ${
-                  darkMode
-                    ? 'bg-slate-900 border-slate-700 text-slate-200'
-                    : 'bg-white border-[#e2e8f0] text-[#111827]'
-                }`}
-              >
-                <span className="font-semibold text-[#f97316] truncate max-w-[200px]">
-                  {inspectedMetrics.label}
-                </span>
-                <span className={mutedTextCls}>
-                  {inspectedMetrics.width} × {inspectedMetrics.height}px
-                </span>
-                <span className={mutedTextCls}>Pad {inspectedMetrics.padding}</span>
-                <span className={mutedTextCls}>Font {inspectedMetrics.fontSize}</span>
-                {inspectedMetrics.wcagGrade && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold leading-none ${
-                      inspectedMetrics.wcagGrade === 'Low'
-                        ? darkMode
-                          ? 'bg-rose-500/20 text-rose-300'
-                          : 'bg-rose-50 text-rose-700'
-                        : darkMode
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-emerald-50 text-emerald-700'
-                    }`}
-                  >
-                    WCAG {inspectedMetrics.wcagGrade} ({inspectedMetrics.contrastRatio}:1)
+            {/* Plain-English Size & Readability Strip (sits cleanly below the stage so it never covers HUD widgets) */}
+            {showReadabilityPanel && inspectedMetrics && !compareActive && (() => {
+              const ratio = inspectedMetrics.contrastRatio;
+              const readabilityLabel =
+                ratio === null
+                  ? null
+                  : ratio >= 4.5
+                    ? 'Easy to read'
+                    : ratio >= 3
+                      ? 'Okay on large text'
+                      : 'Hard to read';
+              const isReadableGood = ratio !== null && ratio >= 4.5;
+              const fontPx = parseFloat(inspectedMetrics.fontSize) || 0;
+              const smallScreenLabel = fontPx >= 11.5 ? 'Crisp on small screens' : 'Small on compact screens';
+
+              return (
+                <div
+                  className={`flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-1 rounded-xl border text-[11px] tabular-nums shadow-xs max-w-full ${
+                    darkMode
+                      ? 'bg-slate-900 border-slate-700 text-slate-200'
+                      : 'bg-white border-[#e2e8f0] text-[#111827]'
+                  }`}
+                >
+                  <span className="font-semibold text-[#f97316] truncate max-w-[200px]">
+                    {inspectedMetrics.label}
                   </span>
-                )}
-                {inspectedMetrics.smallTargetWarning && (
-                  <span className="text-amber-600 dark:text-amber-300 font-medium">
-                    ⚠ &lt;44px target
+                  <span className={mutedTextCls}>
+                    {inspectedMetrics.width} × {inspectedMetrics.height}px
                   </span>
-                )}
-              </div>
-            )}
+                  <span className={mutedTextCls} title={`Inner padding: ${inspectedMetrics.padding}`}>
+                    Clear spacing
+                  </span>
+                  <span className={mutedTextCls} title={`Text size: ${inspectedMetrics.fontSize}`}>
+                    {smallScreenLabel}
+                  </span>
+                  {readabilityLabel && ratio !== null && (
+                    <span
+                      title={`Contrast ratio ${ratio}:1`}
+                      className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold leading-none ${
+                        isReadableGood
+                          ? darkMode
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-emerald-50 text-emerald-700'
+                          : darkMode
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {readabilityLabel}
+                    </span>
+                  )}
+                  {inspectedMetrics.smallTargetWarning && (
+                    <span
+                      title="Under 44px — may feel tight on controller or touch"
+                      className="text-amber-600 dark:text-amber-300 font-medium"
+                    >
+                      Small tap target
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* COMPACT PICK / DRAW FLOATING DOCK DIRECTLY BELOW THE 16:9 STAGE */}
             <div
@@ -3623,9 +4810,9 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
                   <button
                     type="button"
-                    onClick={handleUndoStroke}
-                    disabled={strokes.length === 0}
-                    title="Undo last stroke (Ctrl+Z)"
+                    onClick={() => hudHistory.undo()}
+                    disabled={!hudHistory.canUndo}
+                    title="Undo last change (Ctrl+Z)"
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Undo2 className="w-3 h-3" />
@@ -3634,9 +4821,9 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => updateCurrentScreenStrokes(() => [])}
+                    onClick={handleClearScreenStrokes}
                     disabled={strokes.length === 0}
-                    title="Clear all strokes on this screen"
+                    title="Clear all strokes on this screen (undoable)"
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-rose-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -3659,6 +4846,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 ariaLabel="Resize UI direction panel"
               />
               <div
+                ref={promptPanelRef}
                 style={{ width: rightPanelWidth }}
                 className="ml-2 shrink-0 flex flex-col gap-3 min-h-0 overflow-y-auto"
               >
@@ -3923,9 +5111,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                       </button>
                     </div>
                     <p className="text-[11.5px] leading-relaxed">
-                      Click any component · Hold <strong>Ctrl</strong> or press <strong>↑/↓</strong>{' '}
-                      for parent/child · <strong>Shift+click</strong> to target multiple elements ·
-                      Drag any widget to reposition
+                      Drag widgets to snap · Hold <strong>Shift</strong> to lock X/Y axis or{' '}
+                      <strong>Alt</strong> to disable snap &amp; measure spacing redlines ·
+                      Right-click any HUD element for quick actions · Press <strong>Ctrl+V</strong>{' '}
+                      to paste a reference screenshot
                     </p>
                   </div>
                 )}
@@ -3934,6 +5123,32 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
           )}
         </div>
       </div>
+
+      {/* Transient Status Toast (Undo/Redo, Paste, Copy, Revert) */}
+      {statusToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[85] px-3.5 py-1.5 rounded-full border text-[12px] font-medium shadow-lg pointer-events-none ${
+            darkMode
+              ? 'bg-slate-900/95 border-slate-600 text-slate-100'
+              : 'bg-[#111827]/95 border-slate-700 text-white'
+          }`}
+        >
+          {statusToast}
+        </div>
+      )}
+
+      {/* Right-Click Context Menu for HUD Stage Widgets & Layers List */}
+      <StudioContextMenu
+        open={elementContextMenu.state.open}
+        x={elementContextMenu.state.x}
+        y={elementContextMenu.state.y}
+        title={elementContextMenu.state.target?.label}
+        items={contextMenuItems}
+        onClose={elementContextMenu.closeMenu}
+        darkMode={darkMode}
+      />
     </div>
   );
 };
