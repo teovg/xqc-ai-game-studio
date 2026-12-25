@@ -11,7 +11,9 @@ import {
   ChevronUp,
   Columns2,
   Copy,
+  Download,
   FileText,
+  GitCompare,
   Heading2,
   HelpCircle,
   ImagePlus,
@@ -1153,7 +1155,11 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
   // Collapsible AI Direction Chat (minimized by default in docked mode for max reading room!)
   const [dockedChatOpen, setDockedChatOpen] = useState<boolean>(false);
   const [fullChatOpen, setFullChatOpen] = useState<boolean>(true);
-  const [viewMode, setViewMode] = useState<'doc' | 'map'>('doc');
+  const [viewMode, setViewMode] = useState<'doc' | 'map' | 'index'>('doc');
+  const [indexStatusFilter, setIndexStatusFilter] = useState<'all' | 'locked' | 'draft'>('all');
+  const [indexSearch, setIndexSearch] = useState<string>('');
+  const [showRevisionDiff, setShowRevisionDiff] = useState<boolean>(false);
+  const baselineSummariesRef = useRef<Record<string, Record<string, string>>>({});
   const [hoveredMapDocId, setHoveredMapDocId] = useState<string | null>(null);
 
   const vaultDocs = vaultByGame[activeGame];
@@ -3174,6 +3180,29 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
         <Network className="w-3 h-3" />
         <span>Map</span>
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={viewMode === 'index'}
+        onClick={() => {
+          setCiteOverlay(null);
+          setViewMode('index');
+        }}
+        className={`inline-flex items-center gap-1 rounded-md font-medium transition-colors cursor-pointer ${
+          compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-[12px]'
+        } ${
+          viewMode === 'index'
+            ? darkMode
+              ? 'bg-emerald-500/25 text-emerald-100 shadow-2xs'
+              : 'bg-white text-emerald-700 shadow-2xs'
+            : darkMode
+              ? 'text-slate-400 hover:text-slate-200'
+              : 'text-[#6b7280] hover:text-[#111827]'
+        }`}
+      >
+        <Table2 className="w-3 h-3" />
+        <span>Index</span>
+      </button>
     </div>
   );
 
@@ -3708,6 +3737,71 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
               {renderViewModeToggle()}
               <button
                 type="button"
+                onClick={() => setShowRevisionDiff((v) => !v)}
+                aria-pressed={showRevisionDiff}
+                title="Highlight edits made to this document during this session"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                  showRevisionDiff
+                    ? darkMode
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                    : darkMode
+                      ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+                }`}
+              >
+                <GitCompare className="w-3.5 h-3.5" />
+                <span>What changed</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const mdLines: string[] = [
+                    `# ${activeDoc.title}`,
+                    `> Status: ${activeDoc.properties.status} · Owner: ${activeDoc.properties.owner} · Version: ${activeDoc.properties.version}`,
+                    '',
+                  ];
+                  activeDoc.sections.forEach((s) => {
+                    mdLines.push(`## ${s.title}`);
+                    mdLines.push(stripHtmlAndWiki(s.summary));
+                    if (s.bullets && s.bullets.length > 0) {
+                      mdLines.push('');
+                      s.bullets.forEach((b) =>
+                        mdLines.push(
+                          `- ${b.lead ? `**${b.lead}** ` : ''}${stripHtmlAndWiki(b.text)}`
+                        )
+                      );
+                    }
+                    mdLines.push('');
+                  });
+                  const blob = new Blob([mdLines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  try {
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = activeDoc.fileName.endsWith('.md')
+                      ? activeDoc.fileName
+                      : `${activeDoc.fileName}.md`;
+                    a.style.display = 'none';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                  } finally {
+                    URL.revokeObjectURL(url);
+                  }
+                }}
+                title="Download this Game Bible doc as Markdown (.md)"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+                  darkMode
+                    ? 'bg-[#141926] border-[#253046] text-slate-200 hover:bg-[#1e293b]'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#eceef2]'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export .md</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   if (splitDocId) {
                     setSplitDocId(null);
@@ -3935,14 +4029,164 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
         )}
       </header>
 
-      {/* Sections or Visual Concept Map */}
+      {/* Sections, Visual Concept Map, or Bases-Style Index View */}
       {viewMode === 'map' ? (
         renderVisualConceptMap()
+      ) : viewMode === 'index' ? (
+        (() => {
+          const q = indexSearch.trim().toLowerCase();
+          const filteredDocs = vaultDocs.filter((d) => {
+            const st = d.properties.status.toLowerCase();
+            if (indexStatusFilter === 'locked' && !st.includes('lock')) return false;
+            if (indexStatusFilter === 'draft' && st.includes('lock')) return false;
+            if (
+              q &&
+              !`${d.title} ${d.fileName} ${d.properties.owner} ${d.properties.status}`
+                .toLowerCase()
+                .includes(q)
+            ) {
+              return false;
+            }
+            return true;
+          });
+          return (
+            <section className="py-5 space-y-3" aria-label="Game Bible Index">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className={`text-[15px] font-semibold ${inkPrimary}`}>
+                    Vault Index · {filteredDocs.length} doc{filteredDocs.length === 1 ? '' : 's'}
+                  </h2>
+                  <p className={`text-[12px] ${inkMuted}`}>
+                    Filter all Game Bible docs by status, owner, or title — click any row to open
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['all', 'locked', 'draft'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setIndexStatusFilter(st)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-medium capitalize cursor-pointer transition-colors ${
+                        indexStatusFilter === st
+                          ? darkMode
+                            ? 'bg-indigo-500/25 border-indigo-400 text-indigo-100'
+                            : 'bg-indigo-50 border-indigo-400 text-indigo-800'
+                          : darkMode
+                          ? 'bg-[#141926] border-[#253046] text-slate-300 hover:text-white'
+                          : 'bg-white border-[#e5e7eb] text-[#4b5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={indexSearch}
+                      onChange={(e) => setIndexSearch(e.target.value)}
+                      placeholder="Filter vault..."
+                      aria-label="Filter vault index"
+                      className={`h-7 pl-7 pr-2.5 rounded-lg border text-[12px] w-[160px] outline-none ${
+                        darkMode
+                          ? 'bg-[#141926] border-[#253046] text-slate-100 placeholder:text-slate-400'
+                          : 'bg-white border-[#e5e7eb] text-[#111827] placeholder:text-slate-400'
+                      }`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className={`rounded-xl border overflow-hidden ${
+                  darkMode ? 'border-[#253046] bg-[#101521]' : 'border-[#e5e7eb] bg-white'
+                }`}
+              >
+                <div
+                  className={`grid grid-cols-[2fr_1fr_1fr_80px] gap-3 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider border-b ${
+                    darkMode
+                      ? 'bg-[#141926] border-[#253046] text-slate-400'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#6b7280]'
+                  }`}
+                >
+                  <span>Document</span>
+                  <span>Status</span>
+                  <span>Owner</span>
+                  <span className="text-right">Sections</span>
+                </div>
+                {filteredDocs.map((doc) => (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveDocIdByGame((prev) => ({ ...prev, [activeGame]: doc.id }));
+                      setViewMode('doc');
+                    }}
+                    className={`w-full grid grid-cols-[2fr_1fr_1fr_80px] gap-3 px-4 py-2.5 text-left items-center border-b last:border-b-0 transition-colors cursor-pointer ${
+                      darkMode
+                        ? 'border-[#1f2937] hover:bg-white/5 text-slate-200'
+                        : 'border-[#f3f4f6] hover:bg-[#f8f9fb] text-[#111827]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold truncate">{doc.title}</div>
+                      <div className={`text-[11px] truncate ${inkMuted}`}>{doc.fileName}</div>
+                    </div>
+                    <div>
+                      <span
+                        className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                          doc.properties.status.toLowerCase().includes('lock')
+                            ? darkMode
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-emerald-50 text-emerald-700'
+                            : darkMode
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {doc.properties.status}
+                      </span>
+                    </div>
+                    <span className={`text-[12px] truncate ${inkSecondary}`}>
+                      {doc.properties.owner}
+                    </span>
+                    <span className={`text-[12px] tabular-nums text-right ${inkMuted}`}>
+                      {doc.sections.length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        })()
       ) : (
       <div>
         {sections.map((section, sectionIdx) => {
           const isLast = sectionIdx === sections.length - 1;
           const isCollapsed = Boolean(collapsedSectionIds[section.id]);
+          const docBaselineMap =
+            baselineSummariesRef.current[activeDoc.id] ||
+            (baselineSummariesRef.current[activeDoc.id] = {});
+          if (docBaselineMap[section.id] === undefined) {
+            docBaselineMap[section.id] = stripHtmlAndWiki(section.summary);
+          }
+          const baselineText = docBaselineMap[section.id];
+          const currentPlain = stripHtmlAndWiki(section.summary);
+          const hasChangedFromBaseline = baselineText !== currentPlain;
+          const transclusionMatches = Array.from(
+            section.summary.matchAll(/!\[\[([^\]]+)\]\]/g)
+          ).map((m) => m[1].trim());
+          const transcludedDocs = transclusionMatches
+            .map((ref) => {
+              const lower = ref.toLowerCase();
+              return vaultDocs.find(
+                (d) =>
+                  d.id.toLowerCase() === lower ||
+                  d.title.toLowerCase() === lower ||
+                  d.fileName.replace(/\.md$/i, '').toLowerCase() === lower
+              );
+            })
+            .filter(Boolean);
           return (
             <section
               key={section.id}
@@ -4036,6 +4280,81 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                   updateSection(section.id, (sec) => ({ ...sec, summary: nextSummary }))
                 }
               />
+
+              {/* Revision Diff Block ("What changed" vs initial doc load) */}
+              {showRevisionDiff && (
+                <div
+                  className={`mt-2.5 rounded-lg border px-3 py-2 text-[12px] space-y-1 ${
+                    hasChangedFromBaseline
+                      ? darkMode
+                        ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-100'
+                        : 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                      : darkMode
+                      ? 'bg-slate-900/50 border-slate-800 text-slate-400'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#6b7280]'
+                  }`}
+                >
+                  {hasChangedFromBaseline ? (
+                    <>
+                      <div className="text-[10.5px] font-semibold uppercase tracking-wide text-emerald-500">
+                        Edited this session
+                      </div>
+                      <div className="line-through opacity-65 text-[11.5px]">{baselineText}</div>
+                      <div className="font-medium text-[12px]">{currentPlain}</div>
+                    </>
+                  ) : (
+                    <span>Unchanged since load</span>
+                  )}
+                </div>
+              )}
+
+              {/* Live Transclusion Preview Cards for ![[doc-slug]] embeds */}
+              {transcludedDocs.length > 0 && (
+                <div className="mt-3 space-y-2">
+                  {transcludedDocs.map((tDoc) =>
+                    tDoc ? (
+                      <div
+                        key={`transclude-${section.id}-${tDoc.id}`}
+                        className={`rounded-xl border p-3 flex items-start justify-between gap-3 ${
+                          darkMode
+                            ? 'bg-indigo-950/25 border-indigo-500/35 text-slate-200'
+                            : 'bg-indigo-50/60 border-indigo-200 text-[#111827]'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-500">
+                              Embedded Doc
+                            </span>
+                            <span className="text-[12.5px] font-semibold truncate">{tDoc.title}</span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded-full text-[10px] font-medium ${
+                                darkMode ? 'bg-slate-800 text-slate-300' : 'bg-white text-[#4b5563]'
+                              }`}
+                            >
+                              {tDoc.properties.status}
+                            </span>
+                          </div>
+                          <p className={`text-[12px] line-clamp-2 ${inkMuted}`}>
+                            {stripHtmlAndWiki(tDoc.sections[0]?.summary || '')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveDocIdByGame((prev) => ({ ...prev, [activeGame]: tDoc.id }));
+                            setViewMode('doc');
+                          }}
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium cursor-pointer"
+                        >
+                          <span>Open doc</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : null
+                  )}
+                </div>
+              )}
 
               {/* Styled Callout Blocks (Locked Rule / Open Question / Risk) */}
               {section.callouts && section.callouts.length > 0 && (
@@ -6310,6 +6629,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
             width={tocWidth}
             minWidth={170}
             maxWidth={340}
+            defaultSize={224}
             onResize={setTocWidth}
             darkMode={darkMode}
             ariaLabel="Resize Game Bible table of contents"
@@ -6360,6 +6680,7 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
         width={aiPanelWidth}
         minWidth={300}
         maxWidth={540}
+        defaultSize={360}
         onResize={setAiPanelWidth}
         darkMode={darkMode}
         ariaLabel="Resize AI Direction panel"

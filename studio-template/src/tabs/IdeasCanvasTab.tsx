@@ -55,7 +55,13 @@ import {
   Trophy,
   Send,
   RotateCcw,
+  Download,
+  Palette,
+  Flame,
+  Pin,
 } from 'lucide-react';
+import { extractImagePalette, downloadJsonFile } from '../utils/colorPalette';
+import { pinFloatingReference } from '../components/FloatingRefPin';
 import type {
   CanvasEdgeData,
   CanvasNodeData,
@@ -77,6 +83,7 @@ type CanvasTool =
   | 'pan'
   | 'connect'
   | 'section'
+  | 'laser'
   | 'pencil'
   | 'circle'
   | 'rect'
@@ -107,6 +114,7 @@ interface BoardNode extends CanvasNodeData {
   locked?: boolean;
   zIndex?: number;
   h?: number;
+  stamp?: '🔥' | '⭐' | '❓' | '⚠';
 }
 
 interface BoardEdge extends CanvasEdgeData {
@@ -1640,6 +1648,13 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
   const [showPromptBox, setShowPromptBox] = useState<boolean>(false);
   const [showGameplayOverlay, setShowGameplayOverlay] = useState<boolean>(false);
   const [silhouetteMode, setSilhouetteMode] = useState<boolean>(false);
+  const [valueCheckMode, setValueCheckMode] = useState<boolean>(false);
+  const [laserTrail, setLaserTrail] = useState<{ x: number; y: number }[]>([]);
+  const [laserFading, setLaserFading] = useState<boolean>(false);
+  const laserActiveRef = useRef<boolean>(false);
+  const laserTimerRef = useRef<number | null>(null);
+  const [cardPalettes, setCardPalettes] = useState<Record<string, string[]>>({});
+  const [copiedSwatchHex, setCopiedSwatchHex] = useState<string | null>(null);
   const [spacePressed, setSpacePressed] = useState<boolean>(false);
   const [isFileDragOver, setIsFileDragOver] = useState<boolean>(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -3164,6 +3179,86 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
     [nodes, selectedNodeIds, setNodes]
   );
 
+  const handleMatchHeight = useCallback(
+    (ids?: string[]) => {
+      const targetIds = ids ?? selectedNodeIds;
+      const targets = nodes.filter((n) => targetIds.includes(n.id) && !n.locked);
+      if (targets.length < 2) return;
+      const heights = targets.map((n) => estimateNodeHeight(n)).sort((a, b) => a - b);
+      const targetH = Math.round(heights[Math.floor(heights.length / 2)]);
+      setNodes(
+        (prev) => prev.map((n) => (targetIds.includes(n.id) && !n.locked ? { ...n, h: targetH } : n)),
+        'Match height'
+      );
+      showToast(`Matched ${targets.length} cards to ${targetH}px height`);
+    },
+    [nodes, selectedNodeIds, setNodes, showToast]
+  );
+
+  const handlePackTight = useCallback(
+    (ids?: string[]) => {
+      const targetIds = ids ?? selectedNodeIds;
+      const targets = nodes.filter((n) => targetIds.includes(n.id) && !n.locked);
+      if (targets.length < 2) return;
+      const sorted = [...targets].sort((a, b) => a.y - b.y || a.x - b.x);
+      const startX = Math.min(...sorted.map((n) => n.x));
+      const startY = Math.min(...sorted.map((n) => n.y));
+      const gap = 16;
+      const maxRowW = Math.max(820, Math.round(Math.sqrt(sorted.length) * 320));
+      const posMap = new Map<string, { x: number; y: number }>();
+      let curX = startX;
+      let curY = startY;
+      let rowH = 0;
+      for (const n of sorted) {
+        if (curX > startX && curX - startX + n.w > maxRowW) {
+          curX = startX;
+          curY += rowH + gap;
+          rowH = 0;
+        }
+        posMap.set(n.id, { x: Math.round(curX), y: Math.round(curY) });
+        curX += n.w + gap;
+        rowH = Math.max(rowH, estimateNodeHeight(n));
+      }
+      setNodes(
+        (prev) =>
+          prev.map((n) => {
+            const p = posMap.get(n.id);
+            return p ? { ...n, x: p.x, y: p.y } : n;
+          }),
+        'Pack tight'
+      );
+      showToast(`Packed ${targets.length} cards tightly`);
+    },
+    [nodes, selectedNodeIds, setNodes, showToast]
+  );
+
+  const handleToggleCardStamp = useCallback(
+    (nodeId: string, stamp: '🔥' | '⭐' | '❓' | '⚠') => {
+      setNodes(
+        (prev) =>
+          prev.map((n) =>
+            n.id === nodeId ? { ...n, stamp: n.stamp === stamp ? undefined : stamp } : n
+          ),
+        'Toggle card stamp'
+      );
+    },
+    [setNodes]
+  );
+
+  const handleExtractCardPalette = useCallback(
+    async (card: BoardNode) => {
+      if (!card.image) return;
+      const swatches = await extractImagePalette(card.image, 6);
+      if (swatches.length === 0) {
+        showToast('Could not sample colors from this card');
+        return;
+      }
+      setCardPalettes((prev) => ({ ...prev, [card.id]: swatches }));
+      showToast(`Extracted ${swatches.length} colors from ${getNodeDisplayName(card)}`);
+    },
+    [showToast]
+  );
+
   const handlePasteAt = useCallback(
     async (worldPt?: { x: number; y: number }) => {
       const targetPt = worldPt ?? getViewportCenterWorld();
@@ -3599,6 +3694,15 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
           setConnectingFromId(null);
           setActiveTool('section');
           break;
+        case 'k':
+          e.preventDefault();
+          setConnectingFromId(null);
+          setActiveTool((cur) => (cur === 'laser' ? 'select' : 'laser'));
+          break;
+        case 'g':
+          e.preventDefault();
+          setValueCheckMode((v) => !v);
+          break;
       }
     };
 
@@ -3851,8 +3955,23 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
 
     // Infinite 4-quadrant Pan if Pan tool active, Space held, or middle mouse button
     if (activeTool === 'pan' || spacePressed || e.button === 1) {
+      if (e.button === 1) e.preventDefault();
       isPanningRef.current = true;
       panOriginRef.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y };
+      return;
+    }
+
+    // Laser pointer (K): ephemeral glowing trail that fades out after 1.5s (never saved to strokes history)
+    if (activeTool === 'laser' && e.button === 0) {
+      e.preventDefault();
+      if (laserTimerRef.current !== null) {
+        window.clearTimeout(laserTimerRef.current);
+        laserTimerRef.current = null;
+      }
+      const pt = clientToWorld(e.clientX, e.clientY);
+      laserActiveRef.current = true;
+      setLaserFading(false);
+      setLaserTrail([pt]);
       return;
     }
 
@@ -3914,6 +4033,11 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent) => {
+    if (laserActiveRef.current) {
+      const pt = clientToWorld(e.clientX, e.clientY);
+      setLaserTrail((prev) => (prev.length > 90 ? [...prev.slice(-89), pt] : [...prev, pt]));
+      return;
+    }
     if (connectingFromId) {
       setConnectCursorWorld(clientToWorld(e.clientX, e.clientY));
     }
@@ -4613,6 +4737,47 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
             label: 'Send to Story',
             icon: <GitBranch className="w-3.5 h-3.5" />,
             onSelect: () => handleSendToStory(card),
+          },
+          ...(card.image && (!card.mediaKind || card.mediaKind === 'image')
+            ? [
+                {
+                  id: 'card-palette',
+                  label: 'Extract Color Swatches',
+                  icon: <Palette className="w-3.5 h-3.5" />,
+                  dividerBefore: true,
+                  onSelect: () => {
+                    void handleExtractCardPalette(card);
+                  },
+                },
+                {
+                  id: 'card-pin-floating',
+                  label: 'Pin floating ref',
+                  icon: <Pin className="w-3.5 h-3.5" />,
+                  onSelect: () => pinFloatingReference(card.image!, getNodeDisplayName(card)),
+                },
+              ]
+            : []),
+          {
+            id: 'card-stamp-fire',
+            sectionLabel: 'Quick Stamp',
+            dividerBefore: true,
+            label: `${card.stamp === '🔥' ? 'Remove' : 'Stamp'} 🔥 Hot`,
+            onSelect: () => handleToggleCardStamp(card.id, '🔥'),
+          },
+          {
+            id: 'card-stamp-star',
+            label: `${card.stamp === '⭐' ? 'Remove' : 'Stamp'} ⭐ Hero`,
+            onSelect: () => handleToggleCardStamp(card.id, '⭐'),
+          },
+          {
+            id: 'card-stamp-q',
+            label: `${card.stamp === '❓' ? 'Remove' : 'Stamp'} ❓ Question`,
+            onSelect: () => handleToggleCardStamp(card.id, '❓'),
+          },
+          {
+            id: 'card-stamp-warn',
+            label: `${card.stamp === '⚠' ? 'Remove' : 'Stamp'} ⚠ Risk`,
+            onSelect: () => handleToggleCardStamp(card.id, '⚠'),
           },
           {
             id: 'card-delete',
@@ -5481,6 +5646,7 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
           width={sidebarWidth}
           minWidth={180}
           maxWidth={360}
+          defaultSize={248}
           onResize={setSidebarWidth}
           darkMode={darkMode}
           ariaLabel="Resize boards sidebar"
@@ -5495,8 +5661,28 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
         onDoubleClick={handleCanvasBackgroundDoubleClick}
         onContextMenu={handleCanvasBackgroundContextMenu}
         onMouseMove={handleCanvasMouseMove}
-        onMouseUp={handleCanvasMouseUp}
-        onMouseLeave={() => handleCanvasMouseUp()}
+        onMouseUp={() => {
+          if (laserActiveRef.current) {
+            laserActiveRef.current = false;
+            setLaserFading(true);
+            laserTimerRef.current = window.setTimeout(() => {
+              setLaserTrail([]);
+              setLaserFading(false);
+            }, 1500);
+          }
+          handleCanvasMouseUp();
+        }}
+        onMouseLeave={() => {
+          if (laserActiveRef.current) {
+            laserActiveRef.current = false;
+            setLaserFading(true);
+            laserTimerRef.current = window.setTimeout(() => {
+              setLaserTrail([]);
+              setLaserFading(false);
+            }, 1500);
+          }
+          handleCanvasMouseUp();
+        }}
         onDragOver={handleViewportDragOver}
         onDragLeave={handleViewportDragLeave}
         onDrop={handleViewportDrop}
@@ -5665,6 +5851,49 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
 
             <button
               type="button"
+              onClick={() => setValueCheckMode((v) => !v)}
+              aria-pressed={valueCheckMode}
+              title="PureRef Value Check / Grayscale (G) — checks contrast on selected cards or whole board"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xs text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                valueCheckMode
+                  ? darkMode
+                    ? 'bg-slate-200 border-white text-slate-950'
+                    : 'bg-[#1c1917] border-[#1c1917] text-white'
+                  : darkMode
+                  ? 'bg-slate-900/95 border-slate-700 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white/95 border-[#e4e2da] text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <Contrast className="w-3.5 h-3.5 opacity-80" />
+              <span>Value (G)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                downloadJsonFile(`${gameId}-ideas-board.json`, {
+                  boardId: currentBoard.id,
+                  boardName: currentBoard.name,
+                  nodes,
+                  edges,
+                  sections,
+                  strokes,
+                });
+                showToast('Exported board JSON');
+              }}
+              title="Download this Ideas Board as a portable JSON file"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xs text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                darkMode
+                  ? 'bg-slate-900/95 border-slate-700 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white/95 border-[#e4e2da] text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5 opacity-80" />
+              <span>Export</span>
+            </button>
+
+            <button
+              type="button"
               onClick={fitAll}
               title="Fit all cards on this board into view (Shift+1)"
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xs text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -5780,6 +6009,26 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
             >
               <LayoutGrid className="w-3.5 h-3.5" />
               <span>Tidy</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleMatchHeight()}
+              title="Normalize selected cards to the same height"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                darkMode ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-stone-100 text-stone-700'
+              }`}
+            >
+              <span>Match Height</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePackTight()}
+              title="Pack selected cards tightly with clean 16px gaps"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                darkMode ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-stone-100 text-stone-700'
+              }`}
+            >
+              <span>Pack Tight</span>
             </button>
             <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-slate-700' : 'bg-[#e4e1d8]'}`} />
             <button
@@ -6682,7 +6931,12 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
 
                 {/* Frameless Edge-to-Edge Artwork Container */}
                 <div
-                  style={customArtHeight ? { height: customArtHeight } : undefined}
+                  style={{
+                    ...(customArtHeight ? { height: customArtHeight } : {}),
+                    ...(valueCheckMode && (selectedNodeIds.length === 0 || isSelected)
+                      ? { filter: 'grayscale(1)' }
+                      : {}),
+                  }}
                   className={`relative rounded-xl overflow-hidden shadow-sm transition-colors ${
                     node.selectedByBoss
                       ? 'ring-[2.5px] ring-[#e11d74] shadow-md'
@@ -6693,6 +6947,21 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
                       : 'ring-1 ring-black/10 hover:ring-black/20'
                   } ${node.crossedOut ? 'opacity-55' : ''}`}
                 >
+                  {/* Quick Stamp Badge (click to clear) */}
+                  {node.stamp && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleCardStamp(node.id, node.stamp!);
+                      }}
+                      title="Click to remove stamp"
+                      className="absolute top-2 left-2 z-20 px-1.5 py-0.5 rounded-full bg-slate-950/80 text-[13px] leading-none shadow-md cursor-pointer hover:scale-110 transition-transform"
+                    >
+                      {node.stamp}
+                    </button>
+                  )}
                   {/* Persistent Magenta ✓ Badge when Picked */}
                   {node.selectedByBoss && (
                     <span
@@ -6886,7 +7155,53 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
                   )}
                 </div>
 
-                {/* Clean Muted `✦ caption` Line Below Frameless Artwork */}
+                  {/* Extracted Color Swatches Strip (when user clicked Extract Colors) */}
+                  {cardPalettes[node.id] && cardPalettes[node.id].length > 0 && (
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`mt-1.5 flex items-center gap-1 px-1.5 py-1 rounded-lg border ${
+                        darkMode ? 'bg-slate-900/90 border-slate-700' : 'bg-white/95 border-[#e5e2d9]'
+                      }`}
+                    >
+                      {cardPalettes[node.id].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(hex);
+                            setCopiedSwatchHex(hex);
+                            window.setTimeout(() => setCopiedSwatchHex(null), 1300);
+                            showToast(`Copied ${hex}`);
+                          }}
+                          title={`Copy ${hex}`}
+                          className="h-4 flex-1 rounded border border-black/15 cursor-pointer transition-transform hover:scale-105"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                      {copiedSwatchHex && cardPalettes[node.id].includes(copiedSwatchHex) && (
+                        <span className="text-[10px] font-semibold px-1 text-emerald-500">
+                          Copied
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCardPalettes((prev) => {
+                            const next = { ...prev };
+                            delete next[node.id];
+                            return next;
+                          })
+                        }
+                        title="Hide swatches"
+                        className="p-0.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Clean Muted `✦ caption` Line Below Frameless Artwork */}
                 <div className="mt-1.5 px-0.5 flex items-center gap-1.5 min-w-0">
                   <span
                     aria-hidden="true"
@@ -7247,6 +7562,25 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
                 />
               );
             })}
+
+            {/* Ephemeral Laser Pointer Trail (auto-fades ~1.5s, never stored in undo history) */}
+            {laserTrail.length >= 2 && (
+              <path
+                d={laserTrail
+                  .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+                  .join(' ')}
+                fill="none"
+                stroke="#f43f5e"
+                strokeWidth={5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{
+                  filter: 'drop-shadow(0 0 8px rgba(244,63,94,0.85))',
+                  opacity: laserFading ? 0 : 0.92,
+                  transition: 'opacity 1.4s ease-out',
+                }}
+              />
+            )}
           </svg>
         </div>
 
@@ -7407,7 +7741,7 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
             className={`w-5 h-px my-0.5 shrink-0 ${darkMode ? 'bg-slate-700' : 'bg-[#e5e2d9]'}`}
           />
 
-          {/* Drawing Tools: Pencil · Circle · Rect · Arrow · Pin */}
+          {/* Drawing Tools: Pencil · Circle · Rect · Arrow · Pin · Laser */}
           {(
             [
               { id: 'pencil', title: 'Pencil (P) — draw freehand above cards', icon: <Pencil className="w-4 h-4" /> },
@@ -7415,6 +7749,7 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
               { id: 'rect', title: 'Rect (R) — frame region on cards', icon: <Square className="w-4 h-4" /> },
               { id: 'arrow', title: 'Arrow (A) — draw pointer arrow', icon: <ArrowUpRight className="w-4 h-4" /> },
               { id: 'pin', title: 'Pin — drop numbered callout pin', icon: <MapPin className="w-4 h-4" /> },
+              { id: 'laser', title: 'Laser Pointer (K) — ephemeral highlight trail that fades in 1.5s', icon: <Flame className="w-4 h-4" /> },
             ] as const
           ).map((tool) => {
             const active = activeTool === tool.id;
