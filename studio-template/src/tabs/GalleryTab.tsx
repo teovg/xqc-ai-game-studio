@@ -30,8 +30,11 @@ import {
   Grid3X3,
   Square,
   MessageSquarePlus,
+  Star,
+  Link2,
 } from 'lucide-react';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { pinFloatingReference } from '../components/FloatingRefPin';
 import type {
   GalleryAssetItem,
   GameId,
@@ -334,8 +337,19 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   const [activeSubcategory, setActiveSubcategory] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<StatusChipFilter>('all');
   const [sharedModularOnly, setSharedModularOnly] = useState<boolean>(false);
+  const [shortlistOnly, setShortlistOnly] = useState<boolean>(false);
+  const [shortlistedIds, setShortlistedIds] = useState<string[]>(() => {
+    try {
+      const raw = sessionStorage.getItem(`studio-gallery-shortlist-${activeGame}`);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [gridDensity, setGridDensity] = useState<GridDensity>('standard');
+  const [cardSize, setCardSize] = useState<number>(210);
+  const [whereUsedAsset, setWhereUsedAsset] = useState<GalleryAssetItem | null>(null);
   const [whatsNewExpanded, setWhatsNewExpanded] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -433,6 +447,14 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     setActiveSubcategory('All');
     setStatusFilter('all');
     setSharedModularOnly(false);
+    setShortlistOnly(false);
+    setWhereUsedAsset(null);
+    try {
+      const raw = sessionStorage.getItem(`studio-gallery-shortlist-${activeGame}`);
+      setShortlistedIds(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setShortlistedIds([]);
+    }
     setSortMode('default');
     setSearchQuery('');
     setCompareModalOpen(false);
@@ -468,6 +490,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
       setActiveSubcategory('All');
       setStatusFilter('all');
       setSharedModularOnly(false);
+      setShortlistOnly(false);
       setSelectedIds([found.id]);
       setNoteText(found.lastPrompt);
     }
@@ -561,11 +584,74 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     };
   }, [scopedBaseAssets, sharedModularOnly, isAssetNeedsReview, isAssetUpdating, isAssetUpToDate]);
 
+  const toggleShortlist = useCallback(
+    (assetId: string) => {
+      setShortlistedIds((prev) => {
+        const next = prev.includes(assetId)
+          ? prev.filter((id) => id !== assetId)
+          : [...prev, assetId];
+        try {
+          sessionStorage.setItem(`studio-gallery-shortlist-${activeGame}`, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors in restricted contexts.
+        }
+        return next;
+      });
+    },
+    [activeGame]
+  );
+
+  const getAssetReferences = useCallback(
+    (asset: GalleryAssetItem) => {
+      const needleName = asset.name.toLowerCase();
+      const needleShort = asset.name.split(/\s+/)[0]?.toLowerCase() ?? '';
+      const matchesText = (txt?: string) => {
+        if (!txt) return false;
+        const lower = txt.toLowerCase();
+        return (
+          lower.includes(needleName) ||
+          lower.includes(asset.id.toLowerCase()) ||
+          (needleShort.length >= 4 && lower.includes(needleShort))
+        );
+      };
+
+      const scenes = gameZones.filter(
+        (z) => asset.zoneIds?.includes(z.id) || matchesText(z.label)
+      );
+      const bibleDocs = dataset.storybook.filter((s) =>
+        matchesText(`${s.title} ${s.summary || ''} ${s.category || ''}`)
+      );
+      const tasks = dataset.tasks.filter(
+        (t) =>
+          t.gameId === activeGame &&
+          matchesText(`${t.title} ${t.userPromptQuote || ''} ${t.codexReplySummary || ''}`)
+      );
+      const sounds = dataset.sounds.filter(
+        (s) =>
+          s.gameId === activeGame &&
+          matchesText(`${s.name} ${s.purpose || ''} ${s.whereUsed || ''}`)
+      );
+      const linkedAnims = asset.linkedAnimations ?? [];
+      const linkedSounds = asset.linkedSounds ?? [];
+      const total =
+        scenes.length +
+        bibleDocs.length +
+        tasks.length +
+        sounds.length +
+        linkedAnims.length +
+        linkedSounds.length;
+
+      return { scenes, bibleDocs, tasks, sounds, linkedAnims, linkedSounds, total };
+    },
+    [activeGame, dataset.sounds, dataset.storybook, dataset.tasks, gameZones]
+  );
+
   // Filtered + Sorted assets
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = scopedBaseAssets.filter((a) => {
       if (sharedModularOnly && !isSharedModularAsset(a)) return false;
+      if (shortlistOnly && !shortlistedIds.includes(a.id)) return false;
       if (statusFilter === 'needs_review' && !isAssetNeedsReview(a)) return false;
       if (statusFilter === 'updating' && !isAssetUpdating(a)) return false;
       if (statusFilter === 'up_to_date' && !isAssetUpToDate(a)) return false;
@@ -600,6 +686,8 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   }, [
     scopedBaseAssets,
     sharedModularOnly,
+    shortlistOnly,
+    shortlistedIds,
     statusFilter,
     searchQuery,
     sortMode,
@@ -1108,6 +1196,28 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         onSelect: () => pinAssetToCanvas(target),
       },
       {
+        id: 'pin-floating-ref',
+        label: 'Pin floating ref',
+        icon: <ZoomIn className="w-3.5 h-3.5" />,
+        disabled: !target.image && !getCachedGlbSnapshot(target.glbPath ?? '')?.dataUrl,
+        onSelect: () => {
+          const src = target.image || getCachedGlbSnapshot(target.glbPath ?? '')?.dataUrl;
+          if (src) pinFloatingReference(src, target.name);
+        },
+      },
+      {
+        id: 'where-used',
+        label: 'Where used…',
+        icon: <Link2 className="w-3.5 h-3.5" />,
+        onSelect: () => setWhereUsedAsset(target),
+      },
+      {
+        id: 'toggle-shortlist',
+        label: shortlistedIds.includes(target.id) ? 'Remove from Shortlist' : 'Add to Shortlist',
+        icon: <Star className="w-3.5 h-3.5" />,
+        onSelect: () => toggleShortlist(target.id),
+      },
+      {
         id: 'queue-revert',
         label: 'Queue Revert',
         icon: <RotateCcw className="w-3.5 h-3.5" />,
@@ -1130,6 +1240,8 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     focusRequestChange,
     pinAssetToCanvas,
     handleRevertAsset,
+    shortlistedIds,
+    toggleShortlist,
   ]);
 
   const renderCardDot = (asset: GalleryAssetItem) => {
@@ -1591,6 +1703,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             width={sidebarWidth}
             minWidth={180}
             maxWidth={360}
+            defaultSize={228}
             onResize={setSidebarWidth}
             darkMode={darkMode}
             ariaLabel="Resize filters sidebar"
@@ -1695,6 +1808,33 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               <span>Shared Modular</span>
               <span className="text-[11px] tabular-nums opacity-75">{sharedModularCount}</span>
             </button>
+
+            {/* Shortlist (favorites) filter chip */}
+            <button
+              type="button"
+              onClick={() => setShortlistOnly((v) => !v)}
+              aria-pressed={shortlistOnly}
+              title="Show only shortlisted favorites"
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                shortlistOnly
+                  ? darkMode
+                    ? 'bg-amber-950/70 border-amber-400 text-amber-200'
+                    : 'bg-amber-50 border-amber-500 text-amber-800'
+                  : darkMode
+                  ? 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                  : 'bg-white border-[#e5e7eb] text-[#4b5563] hover:bg-[#f8f9fb] hover:text-[#111827]'
+              }`}
+            >
+              <Star
+                className={`w-3 h-3 shrink-0 ${
+                  shortlistOnly ? 'fill-amber-400 text-amber-400' : ''
+                }`}
+              />
+              <span>Shortlist</span>
+              <span className="text-[11px] tabular-nums opacity-75">
+                {shortlistedIds.filter((id) => gameAssets.some((a) => a.id === id)).length}
+              </span>
+            </button>
           </div>
 
           {/* Right: Sort Dropdown + Grid Density + Adjust Look + Compare (N) */}
@@ -1731,7 +1871,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               </select>
             </label>
 
-            {/* Grid Density Toggle */}
+            {/* Grid Density Toggle + Continuous Card Size Slider */}
             <div
               role="group"
               aria-label="Grid density"
@@ -1743,17 +1883,20 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             >
               {(
                 [
-                  { id: 'compact', label: 'Compact', icon: <Grid3X3 className="w-3 h-3" /> },
-                  { id: 'standard', label: 'Standard', icon: <LayoutGrid className="w-3 h-3" /> },
-                  { id: 'large', label: 'Large', icon: <Square className="w-3 h-3" /> },
-                ] as { id: GridDensity; label: string; icon: React.ReactNode }[]
+                  { id: 'compact', label: 'Compact', size: 156, icon: <Grid3X3 className="w-3 h-3" /> },
+                  { id: 'standard', label: 'Standard', size: 210, icon: <LayoutGrid className="w-3 h-3" /> },
+                  { id: 'large', label: 'Large', size: 280, icon: <Square className="w-3 h-3" /> },
+                ] as { id: GridDensity; label: string; size: number; icon: React.ReactNode }[]
               ).map((d) => {
                 const active = gridDensity === d.id;
                 return (
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => setGridDensity(d.id)}
+                    onClick={() => {
+                      setGridDensity(d.id);
+                      setCardSize(d.size);
+                    }}
                     title={`${d.label} grid`}
                     aria-label={`${d.label} grid`}
                     aria-pressed={active}
@@ -1772,12 +1915,27 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                   </button>
                 );
               })}
+              <input
+                type="range"
+                min={150}
+                max={340}
+                step={6}
+                value={cardSize}
+                aria-label="Card thumbnail size"
+                title={`Card width: ${cardSize}px`}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setCardSize(val);
+                  setGridDensity(val < 185 ? 'compact' : val > 250 ? 'large' : 'standard');
+                }}
+                className="w-16 mx-1.5 accent-indigo-500 cursor-pointer hidden md:block"
+              />
             </div>
 
             <button
               type="button"
               onClick={() => setRedesignLookOpen((v) => !v)}
-              title="Try lighting styles before asking Codex to update"
+              title="Try lighting styles before asking AI to update"
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 redesignLookOpen
                   ? darkMode
@@ -1960,7 +2118,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                         darkMode ? 'text-slate-400' : 'text-[#6b7280]'
                       }`}
                     >
-                      Preview lighting styles before asking Codex to update
+                      Preview lighting styles before asking AI to update
                     </span>
                   </div>
                   <button
@@ -2228,6 +2386,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     setActiveSubcategory('All');
                     setStatusFilter('all');
                     setSharedModularOnly(false);
+                    setShortlistOnly(false);
                     setSearchQuery('');
                   }}
                   className={`font-medium text-[12px] underline cursor-pointer ${
@@ -2239,27 +2398,38 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               </div>
             ) : (
               <div
+                style={{
+                  gridTemplateColumns: `repeat(auto-fill, minmax(${cardSize}px, 1fr))`,
+                }}
                 className={`grid pb-14 ${
-                  gridDensity === 'compact'
-                    ? 'grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2'
-                    : gridDensity === 'large'
-                    ? 'grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4'
-                    : 'grid-cols-[repeat(auto-fill,minmax(185px,1fr))] gap-3'
+                  cardSize < 185 ? 'gap-2' : cardSize > 250 ? 'gap-4' : 'gap-3'
                 }`}
               >
                 {filteredAssets.map((asset) => {
                   const isSelected = selectedIds.includes(asset.id);
                   const isModular = isSharedModularAsset(asset);
-                  const thumbHeightCls =
-                    gridDensity === 'compact'
-                      ? 'h-[96px]'
-                      : gridDensity === 'large'
-                      ? 'h-[168px]'
-                      : 'h-[120px]';
+                  const isStarred = shortlistedIds.includes(asset.id);
+                  const refCount = getAssetReferences(asset).total;
+                  const thumbHeightPx = Math.round(Math.max(92, Math.min(200, cardSize * 0.58)));
                   return (
                     <div
                       key={asset.id}
                       data-asset-card-id={asset.id}
+                      draggable
+                      onDragStart={(e) => {
+                        const previewUrl =
+                          asset.image || getCachedGlbSnapshot(asset.glbPath ?? '')?.dataUrl;
+                        e.dataTransfer.setData(
+                          'application/x-studio-item',
+                          JSON.stringify({
+                            targetId: asset.id,
+                            targetName: asset.name,
+                            tab: 'gallery',
+                            previewUrl,
+                          })
+                        );
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
                       onClick={(e) => handleCardClick(e, asset)}
                       onDoubleClick={() => handleInspectAsset(asset, !asset.glbPath)}
                       onContextMenu={(e) => openCtxMenu(e, asset)}
@@ -2275,7 +2445,8 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     >
                       {/* Thumbnail Stage */}
                       <div
-                        className={`relative ${thumbHeightCls} w-full border-b overflow-hidden shrink-0 ${
+                        style={{ height: thumbHeightPx }}
+                        className={`relative w-full border-b overflow-hidden shrink-0 ${
                           darkMode
                             ? 'bg-slate-800 border-slate-800'
                             : 'bg-[#f8f9fb] border-[#e5e7eb]'
@@ -2352,35 +2523,61 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                           </div>
                         ) : null}
 
-                        {/* Top-Left Real Multi-Select Checkbox Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleAssetSelection(asset);
-                          }}
-                          onDoubleClick={(e) => e.stopPropagation()}
-                          aria-label={
-                            isSelected ? `Deselect ${asset.name}` : `Select ${asset.name}`
-                          }
-                          aria-pressed={isSelected}
-                          title={
-                            isSelected
-                              ? 'Click to deselect from multi-select'
-                              : 'Click to add to multi-select'
-                          }
-                          className={`absolute top-2 left-2 w-4.5 h-4.5 rounded-[5px] border flex items-center justify-center transition-colors cursor-pointer ${
-                            isSelected
-                              ? darkMode
-                                ? 'bg-white border-white text-slate-900'
-                                : 'bg-[#111827] border-[#111827] text-white'
-                              : darkMode
-                              ? 'bg-slate-900/85 border-slate-600 text-transparent hover:border-slate-300'
-                              : 'bg-white/90 border-[#d1d5db] text-transparent group-hover:border-[#6b7280] hover:border-[#111827]'
-                          }`}
-                        >
-                          <Check className="w-3 h-3 stroke-[2.5]" />
-                        </button>
+                        {/* Top-Left Multi-Select Checkbox + Shortlist Star */}
+                        <div className="absolute top-2 left-2 flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleAssetSelection(asset);
+                            }}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                            aria-label={
+                              isSelected ? `Deselect ${asset.name}` : `Select ${asset.name}`
+                            }
+                            aria-pressed={isSelected}
+                            title={
+                              isSelected
+                                ? 'Click to deselect from multi-select'
+                                : 'Click to add to multi-select'
+                            }
+                            className={`w-4.5 h-4.5 rounded-[5px] border flex items-center justify-center transition-colors cursor-pointer ${
+                              isSelected
+                                ? darkMode
+                                  ? 'bg-white border-white text-slate-900'
+                                  : 'bg-[#111827] border-[#111827] text-white'
+                                : darkMode
+                                ? 'bg-slate-900/85 border-slate-600 text-transparent hover:border-slate-300'
+                                : 'bg-white/90 border-[#d1d5db] text-transparent group-hover:border-[#6b7280] hover:border-[#111827]'
+                            }`}
+                          >
+                            <Check className="w-3 h-3 stroke-[2.5]" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleShortlist(asset.id);
+                            }}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                            aria-label={
+                              isStarred
+                                ? `Remove ${asset.name} from shortlist`
+                                : `Add ${asset.name} to shortlist`
+                            }
+                            aria-pressed={isStarred}
+                            title={isStarred ? 'In Shortlist' : 'Add to Shortlist'}
+                            className={`w-5 h-5 rounded-[5px] border flex items-center justify-center transition-opacity cursor-pointer ${
+                              isStarred
+                                ? 'opacity-100 bg-amber-500/90 border-amber-400 text-white'
+                                : darkMode
+                                ? 'opacity-0 group-hover:opacity-100 focus:opacity-100 bg-slate-900/85 border-slate-600 text-slate-300 hover:text-amber-300'
+                                : 'opacity-0 group-hover:opacity-100 focus:opacity-100 bg-white/90 border-[#d1d5db] text-[#6b7280] hover:text-amber-500'
+                            }`}
+                          >
+                            <Star className={`w-3 h-3 ${isStarred ? 'fill-white' : ''}`} />
+                          </button>
+                        </div>
 
                         {/* Top-Right Badges: Shared Modular (SM.) + Version Tag */}
                         <div className="absolute top-2 right-2 flex items-center gap-1">
@@ -2415,25 +2612,46 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                           >
                             {asset.purpose}
                           </p>
-                          {isCharacterEntity(asset) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleInspectAsset(asset, !asset.glbPath);
-                              }}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                              title={`Open ${asset.name} all-in-one Dossier (Model, Animations, Sounds & Scene)`}
-                              className={`mt-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
-                                darkMode
-                                  ? 'bg-indigo-950/60 border-indigo-800/70 text-indigo-300 hover:bg-indigo-900/70 hover:text-white'
-                                  : 'bg-indigo-50/80 border-indigo-200/80 text-indigo-700 hover:bg-indigo-100 hover:text-indigo-900'
-                              }`}
-                            >
-                              <Sparkles className="w-2.5 h-2.5 shrink-0" />
-                              <span>Model · Anim · Audio</span>
-                            </button>
-                          )}
+                          <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                            {isCharacterEntity(asset) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleInspectAsset(asset, !asset.glbPath);
+                                }}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                                title={`Open ${asset.name} all-in-one Dossier (Model, Animations, Sounds & Scene)`}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
+                                  darkMode
+                                    ? 'bg-indigo-950/60 border-indigo-800/70 text-indigo-300 hover:bg-indigo-900/70 hover:text-white'
+                                    : 'bg-indigo-50/80 border-indigo-200/80 text-indigo-700 hover:bg-indigo-100 hover:text-indigo-900'
+                                }`}
+                              >
+                                <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                                <span>Model · Anim · Audio</span>
+                              </button>
+                            )}
+                            {refCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setWhereUsedAsset(asset);
+                                }}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                                title={`See ${refCount} places using ${asset.name}`}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
+                                  darkMode
+                                    ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white'
+                                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#4b5563] hover:border-[#9ca3af] hover:text-[#111827]'
+                                }`}
+                              >
+                                <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                <span className="tabular-nums">Used in {refCount}</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <div
@@ -2516,6 +2734,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                 width={directionWidth}
                 minWidth={310}
                 maxWidth={540}
+                defaultSize={380}
                 onResize={setDirectionWidth}
                 darkMode={darkMode}
                 ariaLabel="Resize direction panel"
@@ -3309,6 +3528,179 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Visual "Where Used" Reference Viewer Modal */}
+      {whereUsedAsset && (() => {
+        const refs = getAssetReferences(whereUsedAsset);
+        const sections = [
+          {
+            title: 'Scenes & Zones',
+            items: refs.scenes.map((z) => ({
+              id: z.id,
+              label: z.label,
+              sub: z.isCurrentScene ? 'Current scene' : 'Game scene',
+            })),
+          },
+          {
+            title: 'Game Bible Docs',
+            items: refs.bibleDocs.map((d) => ({
+              id: d.id,
+              label: d.title,
+              sub: `${d.category} · ${d.origin}`,
+            })),
+          },
+          {
+            title: 'Tasks',
+            items: refs.tasks.map((t) => ({
+              id: t.id,
+              label: t.title,
+              sub: t.statusBadge || t.column,
+            })),
+          },
+          {
+            title: 'Linked Animations',
+            items: refs.linkedAnims.map((a) => ({ id: a.id, label: a.label, sub: a.cue || 'Animation clip' })),
+          },
+          {
+            title: 'Linked Sounds',
+            items: [
+              ...refs.linkedSounds.map((s) => ({ id: s.id, label: s.label, sub: s.whereUsed || s.kind })),
+              ...refs.sounds.map((s) => ({ id: s.id, label: s.name, sub: s.whereUsed || s.category })),
+            ],
+          },
+        ].filter((sec) => sec.items.length > 0);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Where ${whereUsedAsset.name} is used`}
+            className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-6"
+            onClick={() => setWhereUsedAsset(null)}
+          >
+            <div
+              className={`w-full max-w-lg rounded-xl border shadow-2xl overflow-hidden flex flex-col max-h-[80vh] ${
+                darkMode
+                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                  : 'bg-white border-[#e5e7eb] text-[#111827]'
+              }`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+                  darkMode ? 'border-slate-800' : 'border-[#e5e7eb]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Link2 className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <h3 className="text-[13.5px] font-semibold truncate">
+                      Where “{whereUsedAsset.name}” is used
+                    </h3>
+                  </div>
+                  <p className={`text-[11px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-[#6b7280]'}`}>
+                    {refs.total} reference{refs.total === 1 ? '' : 's'} across this game project
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWhereUsedAsset(null)}
+                  aria-label="Close Where Used dialog"
+                  className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    darkMode
+                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      : 'text-[#6b7280] hover:text-[#111827] hover:bg-[#f3f4f6]'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto space-y-3">
+                {sections.length === 0 ? (
+                  <div
+                    className={`rounded-lg border border-dashed p-5 text-center text-[12px] ${
+                      darkMode ? 'border-slate-700 text-slate-400' : 'border-[#d1d5db] text-[#6b7280]'
+                    }`}
+                  >
+                    Not linked to a specific scene, doc, or sound yet.
+                  </div>
+                ) : (
+                  sections.map((sec) => (
+                    <div key={sec.title} className="space-y-1.5">
+                      <div
+                        className={`text-[10.5px] font-semibold uppercase tracking-wide ${
+                          darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                        }`}
+                      >
+                        {sec.title} ({sec.items.length})
+                      </div>
+                      <div className="space-y-1">
+                        {sec.items.map((refItem) => (
+                          <div
+                            key={refItem.id}
+                            className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 text-[12px] ${
+                              darkMode
+                                ? 'bg-slate-800/70 border-slate-700/80 text-slate-200'
+                                : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#111827]'
+                            }`}
+                          >
+                            <span className="font-medium truncate">{refItem.label}</span>
+                            <span
+                              className={`text-[11px] truncate max-w-[45%] ${
+                                darkMode ? 'text-slate-400' : 'text-[#6b7280]'
+                              }`}
+                            >
+                              {refItem.sub}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div
+                className={`px-4 py-2.5 border-t flex items-center justify-between gap-2 ${
+                  darkMode ? 'border-slate-800 bg-slate-900/70' : 'border-[#e5e7eb] bg-[#f8f9fb]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddToReviewQueue({
+                      targetId: whereUsedAsset.id,
+                      targetName: whereUsedAsset.name,
+                      tab: 'gallery',
+                      note: `Update ${whereUsedAsset.name} consistently across all ${refs.total} places where it appears.`,
+                      attachments: whereUsedAsset.image
+                        ? [{ name: `${whereUsedAsset.id}.webp`, previewUrl: whereUsedAsset.image }]
+                        : [],
+                      action: 'request-change',
+                    });
+                    setWhereUsedAsset(null);
+                    setJustQueuedMsg(`Queued cross-scene check for ${whereUsedAsset.name}`);
+                    setTimeout(() => setJustQueuedMsg(null), 1800);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11.5px] font-medium transition-colors cursor-pointer"
+                >
+                  Queue update across all places
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWhereUsedAsset(null)}
+                  className={`px-3 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer transition-colors ${
+                    darkMode
+                      ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'border-[#d1d5db] text-[#374151] hover:bg-white'
+                  }`}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Right-Click Context Menu for Asset Cards */}
       <StudioContextMenu

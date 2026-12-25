@@ -19,6 +19,7 @@ import {
   Columns2,
   Compass,
   Crosshair,
+  Download,
   Eraser,
   Eye,
   Film,
@@ -36,6 +37,7 @@ import {
   Music,
   Pause,
   Pencil,
+  Pin,
   Play,
   Plus,
   Redo2,
@@ -58,6 +60,9 @@ import {
 } from 'lucide-react';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { ScrubNumberInput } from '../components/ScrubNumberInput';
+import { pinFloatingReference } from '../components/FloatingRefPin';
+import { downloadDataUrlPng } from '../utils/colorPalette';
 import {
   StudioContextMenu,
   useContextMenu,
@@ -99,9 +104,19 @@ export interface Model3DInspectorTabProps {
   }) => void;
 }
 
-type ToolMode = 'orbit' | 'select-part' | 'pencil' | 'silhouette';
+type ToolMode = 'orbit' | 'select-part' | 'pin-3d' | 'pencil' | 'silhouette';
 type MarkupShape = 'draw' | 'circle' | 'box' | 'arrow' | 'pin';
 type RegionScale = 'tight' | 'medium' | 'wide';
+type BgTonePreset = 'auto' | 'light' | 'mid-gray' | 'black' | 'sky';
+type TurntableSpeed = 0.5 | 1 | 2;
+
+interface World3DPin {
+  id: string;
+  number: number;
+  point: [number, number, number];
+  camera: CameraSnapshot;
+  note: string;
+}
 
 interface Selectable3DPart {
   id: string;
@@ -333,7 +348,15 @@ function buildPartSilhouetteGeometries(
   return { outlineGeom, surfaceGeom };
 }
 type ShadingMode = 'normal' | 'wireframe' | 'clay';
-type SurfaceInspectMode = 'lit' | 'base-color' | 'surface-detail' | 'shine' | 'metal';
+type SurfaceInspectMode =
+  | 'lit'
+  | 'base-color'
+  | 'surface-detail'
+  | 'shine'
+  | 'metal'
+  | 'uv-checker'
+  | 'matcap'
+  | 'wire-shaded';
 type CameraPresetId = 'front' | 'back' | 'left' | 'right' | 'top' | 'hero';
 type ModelVersion = 'v1' | 'v2';
 type CompareLayout = 'side-by-side' | 'wipe' | 'ghost';
@@ -386,14 +409,81 @@ const SURFACE_INSPECT_MODES: {
   { id: 'surface-detail', label: 'Surface Detail', description: 'Bumps, bevels, and surface angles' },
   { id: 'shine', label: 'Shine', description: 'Bright = matte, dark = glossy' },
   { id: 'metal', label: 'Metal', description: 'Bright = metallic, dark = non-metal' },
+  { id: 'uv-checker', label: 'UV Checker', description: 'Check texture stretching & seams' },
+  { id: 'matcap', label: 'MatCap Clay', description: 'Sculpting gloss check for curvature' },
+  { id: 'wire-shaded', label: 'Wire + Shaded', description: 'Shaded surface with clean wireframe edges' },
 ];
+
+function buildUvCheckerTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cells = 8;
+    const step = canvas.width / cells;
+    const palette = ['#f8fafc', '#cbd5e1', '#fef08a', '#bae6fd'];
+    for (let y = 0; y < cells; y += 1) {
+      for (let x = 0; x < cells; x += 1) {
+        const dark = (x + y) % 2 === 1;
+        ctx.fillStyle = dark ? '#1e293b' : palette[(x + y * 2) % palette.length];
+        ctx.fillRect(x * step, y * step, step, step);
+        ctx.strokeStyle = 'rgba(239,68,68,0.45)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x * step + 0.5, y * step + 0.5, step - 1, step - 1);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildMatcapTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(92, 82, 8, 128, 128, 128);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.28, '#e2d4c8');
+    grad.addColorStop(0.65, '#8c6b58');
+    grad.addColorStop(0.92, '#3b2922');
+    grad.addColorStop(1, '#1c1412');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function createSurfaceOverrideMaterial(
   origMat: THREE.Material,
-  mode: SurfaceInspectMode
+  mode: SurfaceInspectMode,
+  sharedTextures?: { uvTex?: THREE.CanvasTexture; matcapTex?: THREE.CanvasTexture }
 ): THREE.Material {
-  if (mode === 'lit') return origMat;
+  if (mode === 'lit' || mode === 'wire-shaded') return origMat;
   const std = origMat as THREE.MeshStandardMaterial;
+
+  if (mode === 'uv-checker') {
+    return new THREE.MeshStandardMaterial({
+      map: sharedTextures?.uvTex ?? null,
+      roughness: 0.55,
+      metalness: 0.05,
+      side: origMat.side,
+    });
+  }
+
+  if (mode === 'matcap') {
+    return new THREE.MeshMatcapMaterial({
+      matcap: sharedTextures?.matcapTex ?? null,
+      side: origMat.side,
+    });
+  }
 
   if (mode === 'base-color') {
     return new THREE.MeshBasicMaterial({
@@ -1907,6 +1997,27 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   const [surfaceMode, setSurfaceMode] = useState<SurfaceInspectMode>('lit');
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState<boolean>(false);
   const [turntableEnabled, setTurntableEnabled] = useState<boolean>(false);
+  const [turntableSpeed, setTurntableSpeed] = useState<TurntableSpeed>(1);
+  const [turntableReverse, setTurntableReverse] = useState<boolean>(false);
+  const [cameraFov, setCameraFov] = useState<number>(35);
+  const [bgTone, setBgTone] = useState<BgTonePreset>('auto');
+  const [showBoundingBox, setShowBoundingBox] = useState<boolean>(false);
+  const [bboxDimsLabel, setBboxDimsLabel] = useState<string | null>(null);
+  const [worldPins, setWorldPins] = useState<World3DPin[]>([]);
+  const [activeWorldPinId, setActiveWorldPinId] = useState<string | null>(null);
+  const [pendingPinDraft, setPendingPinDraft] = useState<{
+    point: [number, number, number];
+    camera: CameraSnapshot;
+    screenX: number;
+    screenY: number;
+    note: string;
+  } | null>(null);
+  const worldPinsRef = useRef<World3DPin[]>([]);
+  const pinDomMapRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const bboxHelperRef = useRef<THREE.Box3Helper | null>(null);
+  const wireOverlayGroupRef = useRef<THREE.Group | null>(null);
+  const uvCheckerTexRef = useRef<THREE.CanvasTexture | null>(null);
+  const matcapTexRef = useRef<THREE.CanvasTexture | null>(null);
   const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPresetId | null>('hero');
   const [activeVersion, setActiveVersion] = useState<ModelVersion>('v2');
   const [compareEnabled, setCompareEnabled] = useState<boolean>(false);
@@ -2248,6 +2359,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     isolatedPartId,
     detectedParts,
     turntableEnabled,
+    bgTone,
+    showBoundingBox,
     lightingPreset,
     lightAzimuth,
     darkMode,
@@ -2269,6 +2382,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       isolatedPartId,
       detectedParts,
       turntableEnabled,
+      bgTone,
+      showBoundingBox,
       lightingPreset,
       lightAzimuth,
       darkMode,
@@ -2288,6 +2403,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     isolatedPartId,
     detectedParts,
     turntableEnabled,
+    bgTone,
+    showBoundingBox,
     lightingPreset,
     lightAzimuth,
     darkMode,
@@ -2296,6 +2413,17 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     animRenderMode,
     selectedAnim?.pose,
   ]);
+
+  useEffect(() => {
+    worldPinsRef.current = worldPins;
+  }, [worldPins]);
+
+  useEffect(() => {
+    const cam = cameraRef.current;
+    if (!cam) return;
+    cam.fov = cameraFov;
+    cam.updateProjectionMatrix();
+  }, [cameraFov]);
 
   useEffect(() => {
     strokesRef.current = strokes;
@@ -2442,15 +2570,27 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           mesh.material = ghostMatRef.current!;
           return;
         }
-        if (surface !== 'lit') {
+        if (surface !== 'lit' && surface !== 'wire-shaded') {
+          if (surface === 'uv-checker' && !uvCheckerTexRef.current) {
+            uvCheckerTexRef.current = buildUvCheckerTexture();
+          }
+          if (surface === 'matcap' && !matcapTexRef.current) {
+            matcapTexRef.current = buildMatcapTexture();
+          }
+          const sharedTextures = {
+            uvTex: uvCheckerTexRef.current ?? undefined,
+            matcapTex: matcapTexRef.current ?? undefined,
+          };
           if (Array.isArray(orig)) {
-            const overrides = orig.map((m) => createSurfaceOverrideMaterial(m, surface));
+            const overrides = orig.map((m) =>
+              createSurfaceOverrideMaterial(m, surface, sharedTextures)
+            );
             overrides.forEach((m) => {
               if (!orig.includes(m)) surfaceOverrideMatsRef.current.push(m);
             });
             mesh.material = overrides;
           } else {
-            const override = createSurfaceOverrideMaterial(orig, surface);
+            const override = createSurfaceOverrideMaterial(orig, surface, sharedTextures);
             if (override !== orig) surfaceOverrideMatsRef.current.push(override);
             mesh.material = override;
           }
@@ -2503,7 +2643,16 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
 
     if (scene && renderer && lights) {
       const theme = getLightingTheme(lightPre, dm);
-      scene.background = new THREE.Color(theme.bgHex);
+      const toneHexMap: Record<Exclude<BgTonePreset, 'auto'>, number> = {
+        light: 0xf2f4f7,
+        'mid-gray': 0x64748b,
+        black: 0x05070b,
+        sky: 0xcbe3ff,
+      };
+      const bgChoice = viewStateRef.current.bgTone;
+      scene.background = new THREE.Color(
+        bgChoice === 'auto' ? theme.bgHex : toneHexMap[bgChoice]
+      );
       renderer.toneMappingExposure = theme.exposure;
 
       lights.hemi.color.setHex(theme.hemiSky);
@@ -2728,6 +2877,64 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
 
   useEffect(() => {
     syncSceneVisuals();
+
+    // Update Wire + Shaded overlay cleanly
+    const scene = sceneRef.current;
+    const v2 = v2RootRef.current;
+    if (wireOverlayGroupRef.current) {
+      wireOverlayGroupRef.current.traverse((obj) => {
+        const line = obj as THREE.LineSegments;
+        if (line.isLineSegments) {
+          line.geometry?.dispose();
+          if (Array.isArray(line.material)) line.material.forEach((m) => m.dispose());
+          else line.material?.dispose();
+        }
+      });
+      wireOverlayGroupRef.current.parent?.remove(wireOverlayGroupRef.current);
+      wireOverlayGroupRef.current = null;
+    }
+    if (scene && v2 && surfaceMode === 'wire-shaded' && dossierTab === 'model') {
+      const wireGroup = new THREE.Group();
+      const wireMat = new THREE.LineBasicMaterial({
+        color: darkMode ? 0x38bdf8 : 0x111827,
+        transparent: true,
+        opacity: 0.42,
+      });
+      v2.updateMatrixWorld(true);
+      v2.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh && mesh.visible && mesh.geometry) {
+          const edges = new THREE.EdgesGeometry(mesh.geometry, 24);
+          const seg = new THREE.LineSegments(edges, wireMat);
+          seg.applyMatrix4(mesh.matrixWorld);
+          wireGroup.add(seg);
+        }
+      });
+      scene.add(wireGroup);
+      wireOverlayGroupRef.current = wireGroup;
+    }
+
+    // Update Bounding Box helper & W × H × D readout
+    if (bboxHelperRef.current) {
+      bboxHelperRef.current.geometry?.dispose();
+      (bboxHelperRef.current.material as THREE.Material)?.dispose();
+      bboxHelperRef.current.parent?.remove(bboxHelperRef.current);
+      bboxHelperRef.current = null;
+    }
+    if (scene && v2 && showBoundingBox && dossierTab === 'model') {
+      v2.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(v2);
+      if (!box.isEmpty()) {
+        const sz = new THREE.Vector3();
+        box.getSize(sz);
+        setBboxDimsLabel(`${sz.x.toFixed(2)} × ${sz.y.toFixed(2)} × ${sz.z.toFixed(2)} m`);
+        const helper = new THREE.Box3Helper(box, new THREE.Color(0x6366f1));
+        scene.add(helper);
+        bboxHelperRef.current = helper;
+      }
+    } else {
+      setBboxDimsLabel(null);
+    }
   }, [
     activeVersion,
     compareEnabled,
@@ -2737,6 +2944,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     surfaceMode,
     isolatedPartId,
     detectedParts,
+    bgTone,
+    showBoundingBox,
     lightingPreset,
     lightAzimuth,
     darkMode,
@@ -2974,14 +3183,18 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.enabled =
-        dossierTab === 'animations' || toolMode === 'orbit' || toolMode === 'select-part';
+        dossierTab === 'animations' ||
+        toolMode === 'orbit' ||
+        toolMode === 'select-part' ||
+        toolMode === 'pin-3d';
       controlsRef.current.autoRotate = turntableEnabled && dossierTab === 'model';
-      controlsRef.current.autoRotateSpeed = 2.0;
+      controlsRef.current.autoRotateSpeed =
+        2.0 * turntableSpeed * (turntableReverse ? -1 : 1);
     }
     if (toolMode === 'select-part' && is3DAsset) {
       setPartsTreeOpen(true);
     }
-  }, [toolMode, dossierTab, is3DAsset, turntableEnabled]);
+  }, [toolMode, dossierTab, is3DAsset, turntableEnabled, turntableSpeed, turntableReverse]);
 
   // Close scalable version dropdown & Surface popover on outside click / Escape
   useEffect(() => {
@@ -3407,7 +3620,9 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     sceneRef.current = scene;
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envMap = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
     scene.environment = envMap;
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.05);
@@ -3474,7 +3689,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       humanRefObj.current = null;
     }
 
-    const camera = new THREE.PerspectiveCamera(34, width / height, 0.05, 100);
+    const camera = new THREE.PerspectiveCamera(cameraFov, width / height, 0.05, 100);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -3483,8 +3698,8 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     controls.enablePan = true;
     controls.screenSpacePanning = true;
     controls.autoRotate = viewStateRef.current.turntableEnabled && viewStateRef.current.dossierTab === 'model';
-    controls.autoRotateSpeed = 2.0;
-    controls.enabled = toolMode === 'orbit' || toolMode === 'select-part';
+    controls.autoRotateSpeed = 2.0 * turntableSpeed * (turntableReverse ? -1 : 1);
+    controls.enabled = toolMode === 'orbit' || toolMode === 'select-part' || toolMode === 'pin-3d';
     controls.addEventListener('start', () => {
       cameraAnimRef.current = null;
       setActiveCameraPreset(null);
@@ -3839,8 +4054,14 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     loadModels();
 
     let lastFrameTime = performance.now();
+    const projVec = new THREE.Vector3();
+    let contextLost = false;
     const animate = () => {
       if (cancelled) return;
+      if (document.hidden || contextLost) {
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(animate);
       const now = performance.now();
       const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
@@ -3906,7 +4127,48 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
 
       controls.update();
       renderFrame();
+
+      // Project world-space 3D pins to 2D DOM positions (0 React re-renders per frame)
+      if (worldPinsRef.current.length > 0 && host) {
+        const w = host.clientWidth;
+        const h = host.clientHeight;
+        worldPinsRef.current.forEach((pin) => {
+          const el = pinDomMapRef.current.get(pin.id);
+          if (!el) return;
+          projVec.set(pin.point[0], pin.point[1], pin.point[2]).project(camera);
+          if (projVec.z > 1 || projVec.z < -1) {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+          } else {
+            const sx = (projVec.x * 0.5 + 0.5) * w;
+            const sy = (-projVec.y * 0.5 + 0.5) * h;
+            el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            el.style.opacity = '1';
+            el.style.pointerEvents = 'auto';
+          }
+        });
+      }
     };
+    const resumeLoop = () => {
+      if (cancelled || document.hidden || contextLost || rafId) return;
+      lastFrameTime = performance.now();
+      rafId = requestAnimationFrame(animate);
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) resumeLoop();
+    };
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      syncSceneVisuals();
+      resumeLoop();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
     animate();
 
     const resizeObs = new ResizeObserver(() => {
@@ -3924,10 +4186,37 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       resizeObs.disconnect();
       cameraAnimRef.current = null;
       defaultFramingRef.current = null;
       disposeSurfaceOverrideMats();
+      if (wireOverlayGroupRef.current) {
+        wireOverlayGroupRef.current.traverse((obj) => {
+          const line = obj as THREE.LineSegments;
+          if (line.isLineSegments) {
+            line.geometry?.dispose();
+            if (Array.isArray(line.material)) line.material.forEach((m) => m.dispose());
+            else line.material?.dispose();
+          }
+        });
+        wireOverlayGroupRef.current = null;
+      }
+      if (bboxHelperRef.current) {
+        bboxHelperRef.current.geometry?.dispose();
+        (bboxHelperRef.current.material as THREE.Material)?.dispose();
+        bboxHelperRef.current = null;
+      }
+      if (uvCheckerTexRef.current) {
+        uvCheckerTexRef.current.dispose();
+        uvCheckerTexRef.current = null;
+      }
+      if (matcapTexRef.current) {
+        matcapTexRef.current.dispose();
+        matcapTexRef.current = null;
+      }
       v2OrigVisRef.current.clear();
       controls.dispose();
       controlsRef.current = null;
@@ -3971,6 +4260,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       envMap.dispose();
       pmrem.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [is3DAsset, glbUrl, rawGlbUrl, asset.id, loadAttempt]);
@@ -3991,7 +4281,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
     if (
       is3DAsset &&
       dossierTab === 'model' &&
-      toolMode === 'select-part' &&
+      (toolMode === 'select-part' || toolMode === 'pin-3d') &&
       !isSideBySidePaused &&
       webglMountRef.current?.contains(e.target as Node)
     ) {
@@ -4087,7 +4377,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
       partPickPointerRef.current.down &&
       is3DAsset &&
       dossierTab === 'model' &&
-      toolMode === 'select-part' &&
+      (toolMode === 'select-part' || toolMode === 'pin-3d') &&
       !isSideBySidePaused &&
       v2RootRef.current &&
       cameraRef.current &&
@@ -4109,6 +4399,19 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           const hit = hits[0];
           const hitMesh = hit.object as THREE.Mesh;
           const point = hit.point;
+          if (toolMode === 'pin-3d') {
+            const camSnap = getCurrentCameraSnapshot();
+            if (camSnap) {
+              setPendingPinDraft({
+                point: [point.x, point.y, point.z],
+                camera: camSnap,
+                screenX: Math.min(Math.max(e.clientX - rect.left, 90), rect.width - 210),
+                screenY: Math.min(Math.max(e.clientY - rect.top, 60), rect.height - 130),
+                note: '',
+              });
+            }
+            return;
+          }
           // Prefer tight anatomical zone when available, otherwise exact multi-mesh hit
           const zoneHits = detectedParts
             .filter((p) => p.kind === 'zone' && p.box.containsPoint(point))
@@ -4159,7 +4462,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (toolMode === 'orbit' || toolMode === 'select-part' || e.altKey) return;
+    if (toolMode === 'orbit' || toolMode === 'select-part' || toolMode === 'pin-3d' || e.altKey) return;
     const pt = getNormalizedPoint(e);
 
     if (toolMode === 'pencil' && markupShape === 'pin') {
@@ -4876,36 +5179,234 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
                 )}
               </div>
 
-              {/* Right: Lighting Preset Pill (Studio | Day | Night) + tooltip */}
-              <div
-                title="Alt+Drag to rotate light"
-                className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}
-              >
-                {(
-                  [
-                    { id: 'studio', label: 'Studio', icon: Lamp },
-                    { id: 'day', label: 'Day', icon: Sun },
-                    { id: 'night', label: 'Night', icon: Moon },
-                  ] as {
-                    id: LightingPreset;
-                    label: string;
-                    icon: React.ComponentType<{ className?: string }>;
-                  }[]
-                ).map((preset) => {
-                  const Icon = preset.icon;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setLightingPreset(preset.id)}
-                      title="Alt+Drag to rotate light"
-                      className={`inline-flex items-center gap-1 ${segBtn(lightingPreset === preset.id)}`}
+              {/* Right: Lens FOV + Surface + Bounds + Bg Tone + Turntable + Snapshot/Pin + Lighting */}
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                <ScrubNumberInput
+                  label="Lens"
+                  value={cameraFov}
+                  min={20}
+                  max={75}
+                  step={1}
+                  defaultValue={35}
+                  unit="°"
+                  darkMode={darkMode}
+                  onChange={setCameraFov}
+                  compact
+                />
+
+                {/* Surface / Diagnostic Dropdown */}
+                <div ref={surfaceMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setSurfaceMenuOpen((v) => !v)}
+                    aria-expanded={surfaceMenuOpen}
+                    title="Surface & diagnostic overlays (UV Checker, MatCap, Wire+Shaded)"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      surfaceMode !== 'lit'
+                        ? darkMode
+                          ? 'bg-indigo-950/80 border-indigo-400 text-indigo-200'
+                          : 'bg-indigo-50 border-indigo-500 text-indigo-800'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                        : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fb]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    <span>
+                      {SURFACE_INSPECT_MODES.find((m) => m.id === surfaceMode)?.label ?? 'Surface'}
+                    </span>
+                    <ChevronDown className="w-3 h-3 opacity-70" />
+                  </button>
+                  {surfaceMenuOpen && (
+                    <div
+                      className={`absolute right-0 top-full mt-1.5 w-52 rounded-xl border p-1 z-40 ${
+                        darkMode
+                          ? 'bg-[#0f141e] border-[#253046] shadow-[0_12px_28px_rgba(0,0,0,0.55)]'
+                          : 'bg-white border-[#e5e7eb] shadow-[0_10px_24px_rgba(17,24,39,0.12)]'
+                      }`}
                     >
-                      <Icon className="w-3 h-3 opacity-80" />
-                      <span>{preset.label}</span>
+                      {SURFACE_INSPECT_MODES.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setSurfaceMode(m.id);
+                            if (m.id !== 'lit') setShadingMode('normal');
+                            setSurfaceMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left text-[11.5px] transition-colors cursor-pointer ${
+                            surfaceMode === m.id
+                              ? darkMode
+                                ? 'bg-slate-800 text-white font-semibold'
+                                : 'bg-[#f3f4f6] text-[#111827] font-semibold'
+                              : darkMode
+                              ? 'text-slate-300 hover:bg-slate-800/60'
+                              : 'text-[#374151] hover:bg-[#f8f9fb]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div>{m.label}</div>
+                            <div className={`text-[10px] truncate ${inkMuted}`}>{m.description}</div>
+                          </div>
+                          {surfaceMode === m.id && (
+                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Bounding Box Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setShowBoundingBox((v) => !v)}
+                  aria-pressed={showBoundingBox}
+                  title="Show 3D bounding box & dimensions (W × H × D)"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    showBoundingBox
+                      ? darkMode
+                        ? 'bg-indigo-950/80 border-indigo-400 text-indigo-200'
+                        : 'bg-indigo-50 border-indigo-500 text-indigo-800'
+                      : darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                      : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fb]'
+                  }`}
+                >
+                  <Box className="w-3 h-3" />
+                  <span>Bounds</span>
+                </button>
+
+                {/* Background Tone Switcher */}
+                <div
+                  role="group"
+                  aria-label="Background tone"
+                  className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}
+                >
+                  {(
+                    [
+                      { id: 'light', label: 'Light' },
+                      { id: 'mid-gray', label: 'Gray' },
+                      { id: 'black', label: 'Black' },
+                      { id: 'sky', label: 'Sky' },
+                    ] as { id: BgTonePreset; label: string }[]
+                  ).map((tone) => (
+                    <button
+                      key={tone.id}
+                      type="button"
+                      onClick={() => setBgTone((curr) => (curr === tone.id ? 'auto' : tone.id))}
+                      title={`Backdrop: ${tone.label}`}
+                      className={segBtn(bgTone === tone.id)}
+                    >
+                      {tone.label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+
+                {/* Turntable Toggle + Speed + Reverse */}
+                <div className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}>
+                  <button
+                    type="button"
+                    onClick={() => setTurntableEnabled((v) => !v)}
+                    aria-pressed={turntableEnabled}
+                    title="Toggle 360° Turntable (T)"
+                    className={`inline-flex items-center gap-1 ${segBtn(turntableEnabled)}`}
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    <span>Spin</span>
+                  </button>
+                  {turntableEnabled && (
+                    <>
+                      {([0.5, 1, 2] as TurntableSpeed[]).map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => setTurntableSpeed(spd)}
+                          className={segBtn(turntableSpeed === spd)}
+                        >
+                          {spd}×
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setTurntableReverse((r) => !r)}
+                        title="Reverse turntable direction"
+                        aria-pressed={turntableReverse}
+                        className={segBtn(turntableReverse)}
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* Lighting Preset Pill (Studio | Day | Night) */}
+                <div
+                  title="Alt+Drag to rotate light"
+                  className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}
+                >
+                  {(
+                    [
+                      { id: 'studio', label: 'Studio', icon: Lamp },
+                      { id: 'day', label: 'Day', icon: Sun },
+                      { id: 'night', label: 'Night', icon: Moon },
+                    ] as {
+                      id: LightingPreset;
+                      label: string;
+                      icon: React.ComponentType<{ className?: string }>;
+                    }[]
+                  ).map((preset) => {
+                    const Icon = preset.icon;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setLightingPreset(preset.id)}
+                        title="Alt+Drag to rotate light"
+                        className={`inline-flex items-center gap-1 ${segBtn(lightingPreset === preset.id)}`}
+                      >
+                        <Icon className="w-3 h-3 opacity-80" />
+                        <span>{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 1-Click Hero PNG Snapshot & Pin Floating Ref */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    renderFrame();
+                    const url = rendererRef.current?.domElement.toDataURL('image/png');
+                    if (url) downloadDataUrlPng(`${asset.id}-3d-view.png`, url);
+                  }}
+                  title="Download clean PNG snapshot of this exact 3D angle"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fb]'
+                  }`}
+                >
+                  <Download className="w-3 h-3" />
+                  <span>PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    renderFrame();
+                    const url = rendererRef.current?.domElement.toDataURL('image/png') || asset.image;
+                    if (url) pinFloatingReference(url, asset.name);
+                  }}
+                  title="Pin this 3D angle as a floating reference window across tabs"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fb]'
+                  }`}
+                >
+                  <Pin className="w-3 h-3" />
+                  <span>Pin Ref</span>
+                </button>
               </div>
 
               {/* Optional Humanoit 3D Human Character Editor link (characters only) */}
@@ -5058,11 +5559,212 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
             className={`absolute inset-0 w-full h-full transition-opacity ${
               dossierTab !== 'model' || isSideBySidePaused
                 ? 'opacity-0 pointer-events-none'
-                : (toolMode === 'orbit' || toolMode === 'select-part') && is3DAsset
+                : (toolMode === 'orbit' || toolMode === 'select-part' || toolMode === 'pin-3d') && is3DAsset
                   ? 'pointer-events-none'
                   : 'pointer-events-auto cursor-crosshair'
             }`}
           />
+
+          {/* World-Space Numbered 3D Pinned Annotations (Sketchfab-style) */}
+          {dossierTab === 'model' && is3DAsset && worldPins.length > 0 && (
+            <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
+              {worldPins.map((pin) => {
+                const isActive = activeWorldPinId === pin.id;
+                return (
+                  <button
+                    key={pin.id}
+                    type="button"
+                    ref={(el) => {
+                      if (el) pinDomMapRef.current.set(pin.id, el);
+                      else pinDomMapRef.current.delete(pin.id);
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveWorldPinId((curr) => (curr === pin.id ? null : pin.id));
+                      flyCameraTo(
+                        new THREE.Vector3(...pin.camera.pos),
+                        new THREE.Vector3(...pin.camera.target),
+                        380
+                      );
+                    }}
+                    title={`Pin #${pin.number}: ${pin.note}`}
+                    className={`absolute top-0 left-0 w-6 h-6 rounded-full border-2 text-[11px] font-bold flex items-center justify-center shadow-md cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-indigo-600 border-white text-white scale-110'
+                        : 'bg-[#111827]/90 border-white text-white hover:bg-indigo-600'
+                    }`}
+                  >
+                    {pin.number}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active 3D Pin Popover */}
+          {dossierTab === 'model' && is3DAsset && activeWorldPinId && (() => {
+            const pin = worldPins.find((p) => p.id === activeWorldPinId);
+            if (!pin) return null;
+            return (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className={`absolute top-3.5 right-3.5 z-30 w-64 rounded-xl border p-3 shadow-xl backdrop-blur-md space-y-2 ${
+                  darkMode
+                    ? 'bg-slate-900/95 border-slate-700 text-slate-100'
+                    : 'bg-white/95 border-[#e5e7eb] text-[#111827]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
+                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10.5px] font-bold inline-flex items-center justify-center">
+                      {pin.number}
+                    </span>
+                    <span>3D Pin Note</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveWorldPinId(null)}
+                    className="p-1 rounded hover:bg-black/10 cursor-pointer"
+                    aria-label="Close pin note"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className={`text-[12px] leading-snug ${darkMode ? 'text-slate-300' : 'text-[#374151]'}`}>
+                  {pin.note}
+                </p>
+                <div className="flex items-center justify-between gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ptStr = pin.point.map((n) => n.toFixed(2)).join(', ');
+                      onAddToReviewQueue({
+                        targetId: asset.id,
+                        targetName: asset.name,
+                        tab: 'gallery',
+                        note: `[3D Pin #${pin.number} at (${ptStr})]: ${pin.note}`,
+                        attachments: capturedSnapshotUrl
+                          ? [{ name: `${asset.id}-pin-${pin.number}.png`, previewUrl: capturedSnapshotUrl }]
+                          : [],
+                        action: 'request-change',
+                      });
+                      setActiveWorldPinId(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium cursor-pointer"
+                  >
+                    Queue note →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorldPins((prev) =>
+                        prev
+                          .filter((p) => p.id !== pin.id)
+                          .map((p, i) => ({ ...p, number: i + 1 }))
+                      );
+                      setActiveWorldPinId(null);
+                    }}
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Pending New 3D Pin Draft Input */}
+          {dossierTab === 'model' && is3DAsset && pendingPinDraft && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{ left: pendingPinDraft.screenX, top: pendingPinDraft.screenY }}
+              className={`absolute z-30 w-60 rounded-xl border p-2.5 shadow-xl backdrop-blur-md space-y-2 ${
+                darkMode
+                  ? 'bg-slate-900/95 border-slate-700 text-slate-100'
+                  : 'bg-white/95 border-[#e5e7eb] text-[#111827]'
+              }`}
+            >
+              <div className="text-[11.5px] font-semibold flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Add 3D Pin #{worldPins.length + 1}</span>
+              </div>
+              <input
+                type="text"
+                autoFocus
+                value={pendingPinDraft.note}
+                onChange={(e) =>
+                  setPendingPinDraft((prev) => (prev ? { ...prev, note: e.target.value } : null))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && pendingPinDraft.note.trim()) {
+                    const nextPin: World3DPin = {
+                      id: `wpin-${Date.now()}`,
+                      number: worldPins.length + 1,
+                      point: pendingPinDraft.point,
+                      camera: pendingPinDraft.camera,
+                      note: pendingPinDraft.note.trim(),
+                    };
+                    setWorldPins((prev) => [...prev, nextPin]);
+                    setActiveWorldPinId(nextPin.id);
+                    setPendingPinDraft(null);
+                  } else if (e.key === 'Escape') {
+                    setPendingPinDraft(null);
+                  }
+                }}
+                placeholder="What should change here?"
+                className={`w-full px-2 py-1 rounded-lg border text-[12px] outline-none ${
+                  darkMode
+                    ? 'bg-slate-800 border-slate-600 text-white'
+                    : 'bg-[#f8f9fb] border-[#d1d5db] text-[#111827]'
+                }`}
+              />
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingPinDraft(null)}
+                  className={`px-2 py-1 rounded-md text-[11px] cursor-pointer ${
+                    darkMode ? 'text-slate-400 hover:text-white' : 'text-[#6b7280] hover:text-[#111827]'
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!pendingPinDraft.note.trim()}
+                  onClick={() => {
+                    if (!pendingPinDraft.note.trim()) return;
+                    const nextPin: World3DPin = {
+                      id: `wpin-${Date.now()}`,
+                      number: worldPins.length + 1,
+                      point: pendingPinDraft.point,
+                      camera: pendingPinDraft.camera,
+                      note: pendingPinDraft.note.trim(),
+                    };
+                    setWorldPins((prev) => [...prev, nextPin]);
+                    setActiveWorldPinId(nextPin.id);
+                    setPendingPinDraft(null);
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-medium cursor-pointer"
+                >
+                  Save Pin
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Bounding Box Dimensions Readout */}
+          {dossierTab === 'model' && is3DAsset && bboxDimsLabel && (
+            <div
+              className={`absolute top-3.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums backdrop-blur-sm shadow-2xs ${
+                darkMode
+                  ? 'bg-indigo-950/90 border-indigo-500/60 text-indigo-200'
+                  : 'bg-indigo-50/95 border-indigo-300 text-indigo-900'
+              }`}
+            >
+              Bounds: {bboxDimsLabel}
+            </div>
+          )}
 
           {/* Side-by-Side Markup Paused Notice */}
           {dossierTab === 'model' && isSideBySidePaused && (
@@ -5635,6 +6337,22 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
                       {selectedPartIds.length > 0 && (
                         <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-orange-500 text-white text-[10px] font-semibold tabular-nums">
                           {selectedPartIds.length}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setToolMode('pin-3d')}
+                      aria-pressed={toolMode === 'pin-3d'}
+                      title="Click anywhere on the 3D model to drop a numbered world-space pin"
+                      className={pillBtn(toolMode === 'pin-3d')}
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Pin 3D</span>
+                      {worldPins.length > 0 && (
+                        <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-indigo-500 text-white text-[10px] font-semibold tabular-nums">
+                          {worldPins.length}
                         </span>
                       )}
                     </button>
@@ -6214,6 +6932,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         width={directionWidth}
         minWidth={320}
         maxWidth={560}
+        defaultSize={380}
         onResize={setDirectionWidth}
         darkMode={darkMode}
         ariaLabel="Resize direction panel"
@@ -6252,7 +6971,7 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <label className={`text-[13px] font-medium ${inkPrimary}`}>
-                Tell Codex what to change
+                Tell your AI what to change
               </label>
               <span
                 className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10.5px] font-medium ${
