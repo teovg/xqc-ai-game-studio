@@ -19,6 +19,8 @@ import {
   Volume2,
   Keyboard,
   Clock,
+  Clapperboard,
+  RotateCcw,
 } from 'lucide-react';
 import type { GameId } from '../types/studio';
 import type { NormalizedStudioDataset } from '../utils/studioAdapters';
@@ -36,6 +38,9 @@ interface CommandPaletteProps {
   onToggleBibleDrawer?: () => void;
   onToggleMute?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenDailies?: () => void;
+  onResetLayout?: () => void;
+  assistantName?: string;
   storyNodes?: { id: string; label: string; gameId: GameId }[];
   uiScreens?: { id: string; label: string; gameId: GameId }[];
   onNavigate: (opts: { game?: GameId; tab: StudioTab; selectId?: string }) => void;
@@ -119,6 +124,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleBibleDrawer,
   onToggleMute,
   onOpenShortcuts,
+  onOpenDailies,
+  onResetLayout,
+  assistantName,
   storyNodes,
   uiScreens,
   onNavigate,
@@ -153,52 +161,70 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'tab-systems', label: 'Story & Rules', sublabel: 'Story flow graph, mechanics rules & hit feel', keywords: 'story rules systems mechanics nodes', group: 'Go to', tab: 'systems' },
       { id: 'tab-mocap', label: 'Animations & Mocap', sublabel: '4-view mocap, multi-range timeline & character moves', keywords: 'animations mocap timeline sprites moves', group: 'Go to', tab: 'anim-mocap' },
       { id: 'tab-sounds', label: 'Sounds Lab', sublabel: 'Music, SFX, Play over music & Voice Cast', keywords: 'sounds audio music sfx voice', group: 'Go to', tab: 'sounds' },
-      // Actions
+      // Actions (also shown on their own when the query starts with ">")
+      {
+        id: 'act-dailies',
+        label: 'Open Dailies Review Reel',
+        sublabel: 'See everything waiting for your look, across every tab',
+        keywords: 'dailies review reel needs look waiting all tabs',
+        group: 'Actions',
+        action: () => onOpenDailies?.(),
+      },
       {
         id: 'act-theme',
-        label: darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-        sublabel: 'Toggle Studio color theme (saved automatically)',
-        keywords: 'dark light theme appearance',
+        label: 'Toggle Light / Dark Theme',
+        sublabel: darkMode
+          ? 'Switch to light mode · saved automatically'
+          : 'Switch to dark mode · saved automatically',
+        keywords: 'dark light theme appearance switch mode',
         group: 'Actions',
         action: () => onToggleDarkMode?.(),
       },
       {
+        id: 'act-mute',
+        label: 'Toggle Master Mute',
+        sublabel: 'Mute or unmute all studio audio',
+        keywords: 'mute unmute master audio sound volume',
+        group: 'Actions',
+        action: () => onToggleMute?.(),
+      },
+      {
         id: 'act-queue',
-        label: 'Open / Toggle Review Queue',
+        label: 'Toggle Review Queue',
         sublabel: 'Dock the Review Queue panel on the right',
-        keywords: 'queue drawer review batch send copy',
+        keywords: 'queue drawer review batch send copy open toggle',
         group: 'Actions',
         action: () => onToggleQueue?.(),
       },
       {
         id: 'act-bible-drawer',
-        label: 'Toggle Game Bible Drawer',
+        label: 'Open Game Bible Drawer',
         sublabel: 'Peek at your Game Bible beside the current workspace',
-        keywords: 'bible drawer peek cite docs',
+        keywords: 'bible drawer peek cite docs open toggle',
         group: 'Actions',
         action: () => onToggleBibleDrawer?.(),
       },
       {
-        id: 'act-mute',
-        label: 'Toggle Mute',
-        sublabel: 'Mute or unmute all studio audio',
-        keywords: 'mute unmute audio sound volume',
-        group: 'Actions',
-        action: () => onToggleMute?.(),
-      },
-      {
         id: 'act-shortcuts',
-        label: 'Keyboard Shortcuts',
-        sublabel: 'See every shortcut for this workspace (?)',
-        keywords: 'keyboard shortcuts keys hotkeys help',
+        label: 'Open Keyboard Shortcuts (?)',
+        sublabel: 'See every shortcut for this workspace',
+        keywords: 'keyboard shortcuts keys hotkeys help open',
         group: 'Actions',
         action: () => onOpenShortcuts?.(),
       },
       {
+        id: 'act-reset-layout',
+        label: 'Reset Panel Layout',
+        sublabel: 'Put every panel back in its default spot',
+        keywords: 'reset layout panels default restore',
+        group: 'Actions',
+        action: () => onResetLayout?.(),
+      },
+      {
         id: 'act-welcome',
-        label: 'Open Welcome & Shortcuts',
+        label: 'Welcome & Studio Guide',
         sublabel: 'Overview of all 8 workspaces & keyboard shortcuts',
-        keywords: 'welcome help shortcuts start here',
+        keywords: `welcome help guide shortcuts start here ${assistantName ?? ''}`.trim(),
         group: 'Actions',
         action: () => onOpenWelcome?.(),
       },
@@ -314,13 +340,32 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleBibleDrawer,
     onToggleMute,
     onOpenShortcuts,
+    onOpenDailies,
+    onResetLayout,
+    assistantName,
   ]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const rawQ = query.trim().toLowerCase();
+    // Raycast-style: a leading ">" shows only studio actions.
+    const actionMode = rawQ.startsWith('>');
+    const q = actionMode ? rawQ.slice(1).trim() : rawQ;
     const gameScoped = items.filter(
       (i) => showAllGames || !i.game || i.game === activeGame
     );
+    if (actionMode) {
+      return gameScoped
+        .filter((i) => i.group === 'Actions')
+        .filter(
+          (i) =>
+            !q ||
+            i.label.toLowerCase().includes(q) ||
+            i.sublabel.toLowerCase().includes(q) ||
+            i.group.toLowerCase().includes(q) ||
+            (i.keywords && i.keywords.toLowerCase().includes(q))
+        )
+        .slice(0, 24);
+    }
     if (!q) {
       const recents: PaletteItem[] = [];
       for (const rid of recentIds) {
@@ -404,6 +449,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const grp = item.iconGroup ?? item.group;
     const iid = item.iconId ?? item.id;
     if (grp === 'Actions') {
+      if (iid === 'act-dailies') return <Clapperboard className="w-3.5 h-3.5 text-rose-500" />;
+      if (iid === 'act-reset-layout') return <RotateCcw className="w-3.5 h-3.5 text-amber-600" />;
       if (iid === 'act-theme') return darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />;
       if (iid === 'act-queue') return <ListChecks className="w-3.5 h-3.5 text-rose-500" />;
       if (iid === 'act-bible-drawer') return <BookOpen className="w-3.5 h-3.5 text-[#d93870]" />;
@@ -449,7 +496,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to any tab, action, 3D model, sound, or task..."
+            placeholder="Jump to a tab — or type > for actions..."
             className={`w-full text-[13.5px] outline-none bg-transparent ${
               darkMode
                 ? 'text-slate-100 placeholder:text-slate-500'
@@ -556,7 +603,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               : 'border-slate-100 bg-slate-50 text-slate-500'
           }`}
         >
-          <span>Use ↑ / ↓ to select · Enter to jump · Esc to close</span>
+          <span>Use ↑ / ↓ to select · Enter to jump · Type &gt; for actions · Esc to close</span>
           <span>Ctrl+K</span>
         </div>
       </div>

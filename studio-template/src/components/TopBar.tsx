@@ -65,6 +65,17 @@ interface TopBarProps {
   onOpenShortcuts?: () => void;
   liveStatus?: 'live' | 'reconnecting';
   crashSummary?: string | null;
+  assistantName?: string;
+  dailiesCount?: number;
+  onOpenDailies?: () => void;
+  onDropItemToQueue?: (payload: {
+    targetId?: string;
+    targetName: string;
+    tab: StudioTab;
+    previewUrl?: string;
+  }) => void;
+  updateAvailable?: boolean;
+  onReloadStudio?: () => void;
 }
 
 const DEFAULT_ACTIVITY = { activeCount: 0, readyCount: 0, buildNumber: 14 };
@@ -102,7 +113,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenShortcuts,
   liveStatus = 'live',
   crashSummary = null,
+  assistantName,
+  dailiesCount = 0,
+  onOpenDailies,
+  onDropItemToQueue,
+  updateAvailable = false,
+  onReloadStudio,
 }) => {
+  const aiName = assistantName?.trim() ? assistantName.trim() : 'AI';
+  const [queueDragOver, setQueueDragOver] = useState(false);
   const [gameRunning, setGameRunning] = useState(false);
   const [playMenuOpen, setPlayMenuOpen] = useState(false);
   const [playMenuPos, setPlayMenuPos] = useState<{ top: number; right: number } | null>(null);
@@ -666,11 +685,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        {/* Ask Codex (Clean Neutral Raised Surface) */}
+        {/* Ask your AI (Clean Neutral Raised Surface) */}
         <button
           type="button"
           onClick={onToggleAskCodex}
-          title="Ask Codex a quick question in plain English"
+          title={`Ask ${aiName} a quick question in plain English`}
+          aria-label={`Ask ${aiName}`}
           className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shadow-2xs shrink-0 ${
             askCodexOpen
               ? darkMode
@@ -684,22 +704,74 @@ export const TopBar: React.FC<TopBarProps> = ({
           <MessageSquarePlus
             className={`w-3 h-3 shrink-0 ${darkMode ? 'text-slate-300' : 'text-[#4b5563]'}`}
           />
-          <span>Ask</span>
+          <span>{`Ask ${aiName}`}</span>
         </button>
 
-        {/* Primary CTA: Docked Review Queue Toggle */}
+        {/* Dailies: every item waiting for your look, across all tabs */}
+        {onOpenDailies && (
+          <button
+            type="button"
+            onClick={onOpenDailies}
+            title="Review all items waiting for your look across every tab"
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${utilBtnCls}`}
+          >
+            <Film className={`w-3 h-3 shrink-0 ${darkMode ? 'text-slate-300' : 'text-[#4b5563]'}`} />
+            <span>Dailies</span>
+            {dailiesCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums leading-none ${
+                  darkMode ? 'bg-slate-700 text-slate-200' : 'bg-[#e5e7eb] text-[#111827]'
+                }`}
+              >
+                {dailiesCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {/* Primary CTA: Docked Review Queue Toggle (drop target for cards dragged from any tab) */}
         <button
           type="button"
           onClick={onOpenReviewQueue}
           aria-pressed={queueOpen}
           title={queueOpen ? 'Close docked Review Queue' : 'Open docked Review Queue beside workspace'}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('application/x-studio-item')) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!queueDragOver) setQueueDragOver(true);
+          }}
+          onDragLeave={() => setQueueDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setQueueDragOver(false);
+            const raw = e.dataTransfer.getData('application/x-studio-item');
+            if (!raw) return;
+            try {
+              const parsed = JSON.parse(raw) as {
+                targetId?: string;
+                targetName?: string;
+                tab?: string;
+                previewUrl?: string;
+              };
+              if (!parsed.targetName || !parsed.tab) return;
+              onDropItemToQueue?.({
+                targetId: parsed.targetId,
+                targetName: parsed.targetName,
+                tab: parsed.tab as StudioTab,
+                previewUrl: parsed.previewUrl,
+              });
+            } catch {
+              // ignore malformed drop payloads
+            }
+          }}
           className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-medium shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             queueOpen
               ? 'bg-[#c2255c] hover:bg-[#a61e4d] text-white'
               : darkMode
               ? 'bg-white hover:bg-slate-200 text-slate-900'
               : 'bg-[#111827] hover:bg-[#1f2937] text-white'
-          }`}
+          } ${queueDragOver ? 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-white' : ''}`}
         >
           <ListChecks className="w-3 h-3 shrink-0 opacity-90" />
           <span>Queue</span>
@@ -716,6 +788,21 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
         </button>
 
+        {updateAvailable && onReloadStudio && (
+          <button
+            type="button"
+            onClick={onReloadStudio}
+            title="Reload the studio to get the latest update"
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              darkMode
+                ? 'border-indigo-500 bg-indigo-950/70 text-indigo-200 hover:bg-indigo-900/70'
+                : 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+            }`}
+          >
+            <span>Reload update</span>
+          </button>
+        )}
+
         {/* Live connection status (dot only on narrower screens to keep one row) */}
         <span
           role="status"
@@ -723,8 +810,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             crashSummary
               ? `Studio needs attention · ${crashSummary}`
               : liveStatus === 'reconnecting'
-              ? 'Reconnecting to Codex…'
-              : 'Live · connected to Codex'
+              ? 'Reconnecting… drafts safe'
+              : 'Live · connected'
           }
           className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-full border text-[11px] font-medium leading-none shrink-0 ${
             liveStatus === 'reconnecting'

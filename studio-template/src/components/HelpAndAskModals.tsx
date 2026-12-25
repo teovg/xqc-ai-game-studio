@@ -259,6 +259,9 @@ export const HelpModal: React.FC<HelpModalProps> = ({
               <p className={`mt-0.5 ${darkMode ? 'text-indigo-200/90' : 'text-indigo-900/85'}`}>
                 Just tell your AI in chat — Open Studio lives in one shared app, so any upgrade you ask for is <strong>automatically saved for this game and every future game you make</strong>.
               </p>
+              <p className={`mt-1 ${darkMode ? 'text-indigo-200/90' : 'text-indigo-900/85'}`}>
+                Works with Claude Code, Codex, Cursor, or any coding AI — pick whichever you already use.
+              </p>
             </div>
           </section>
 
@@ -313,6 +316,7 @@ interface AskCodexPopoverProps {
   activeProject: GameProjectMeta;
   onQueueQuestion: (question: string) => void;
   darkMode?: boolean;
+  assistantName?: string;
 }
 
 export const AskCodexPopover: React.FC<AskCodexPopoverProps> = ({
@@ -321,7 +325,9 @@ export const AskCodexPopover: React.FC<AskCodexPopoverProps> = ({
   activeProject,
   onQueueQuestion,
   darkMode = false,
+  assistantName = 'AI',
 }) => {
+  const aiName = assistantName?.trim() ? assistantName.trim() : 'AI';
   const [question, setQuestion] = useState('');
   const [queued, setQueued] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
@@ -376,12 +382,12 @@ export const AskCodexPopover: React.FC<AskCodexPopoverProps> = ({
       >
         <span className="text-[12px] font-semibold flex items-center gap-1.5">
           <MessageSquarePlus className="w-3.5 h-3.5 text-[#4b5563] dark:text-slate-300" />
-          <span>Ask Codex · {activeProject.name}</span>
+          <span>Ask {aiName} · {activeProject.name}</span>
         </span>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close Ask Codex"
+          aria-label={`Close Ask ${aiName}`}
           className="p-0.5 rounded text-[#6b7280] hover:text-[#111827] cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
@@ -442,3 +448,5 @@ export const AskCodexPopover: React.FC<AskCodexPopoverProps> = ({
     </div>
   );
 };
+
+export const AskAiPopover = AskCodexPopover;

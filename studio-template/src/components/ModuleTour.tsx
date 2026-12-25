@@ -122,7 +122,7 @@ const MODULE_TOURS: Partial<Record<StudioTab, { moduleTitle: string; steps: Tour
       {
         title: 'Unfold card details & stay synced with Game Bible',
         description:
-          'Click Details ▾ on any card to peek inside without hiding other nodes, or click a card to edit steps in the right panel — every edit syncs straight into Game Bible (Open in Bible Drawer ↗). Dictate in Codex or hit Loop Feedback anytime, and test When → Then hit-juice feel live.',
+          'Click Details ▾ on any card to peek inside without hiding other nodes, or click a card to edit steps in the right panel — every edit syncs straight into Game Bible (Open in Bible Drawer ↗). Dictate in chat or hit Loop Feedback anytime, and test When → Then hit-juice feel live.',
       },
     ],
   },

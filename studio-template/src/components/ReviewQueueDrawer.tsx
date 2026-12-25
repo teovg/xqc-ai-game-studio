@@ -28,6 +28,7 @@ import {
   MessageSquareWarning,
   Hammer,
   History,
+  Download,
 } from 'lucide-react';
 import type { GameId, GameProjectMeta, ReviewQueueAction } from '../types/studio';
 import type {
@@ -39,6 +40,9 @@ import type { StudioTab } from './TopBar';
 import type { AttachedMedia } from './FloatingPromptBox';
 import { openMediaLightbox } from './MediaLightbox';
 import { ResizeHandle } from './ResizeHandle';
+import { StudioContextMenu, useContextMenu } from './StudioContextMenu';
+import type { ContextMenuItem } from './StudioContextMenu';
+import { useGlobalPaste } from '../hooks/useGlobalPaste';
 
 export type DrawerQueueItem = Omit<ReviewQueueItem, 'tab'> & {
   tab: StudioTab;
@@ -223,6 +227,7 @@ interface ReviewQueueDrawerProps {
   onClearQueue?: () => void;
   onRemoveCategory?: (category: string) => void;
   onSendCategory?: (category: string) => void;
+  assistantName?: string;
 }
 
 const cleanDisplayTitle = (title: string) =>
@@ -252,7 +257,9 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
   onClearQueue,
   onRemoveCategory,
   onSendCategory,
+  assistantName = 'AI',
 }) => {
+  const aiName = assistantName?.trim() ? assistantName.trim() : 'AI';
   const [dragArmedId, setDragArmedId] = useState<string | null>(null);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
@@ -267,6 +274,43 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
   const [moreFiltersOpen, setMoreFiltersOpen] = useState<boolean>(false);
   const copiedTimerRef = useRef<number | null>(null);
   const sentTimerRef = useRef<number | null>(null);
+  const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
+  const queueMenu = useContextMenu<DrawerQueueItem>();
+
+  // Paste a screenshot while the drawer is open: it lands on the note you are
+  // editing (same target), or becomes a brand-new quick queue note.
+  useGlobalPaste(
+    (files) => {
+      if (!onAddToReviewQueue) return;
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+      const attachments: AttachedMedia[] = imageFiles.map((file) => ({
+        name: file.name || 'pasted-screenshot.png',
+        previewUrl: URL.createObjectURL(file),
+      }));
+      const editingItem = focusedItemId
+        ? items.find((item) => item.itemId === focusedItemId)
+        : undefined;
+      if (editingItem) {
+        onAddToReviewQueue({
+          targetId: editingItem.targetId,
+          targetName: editingItem.targetName,
+          tab: editingItem.tab,
+          note: editingItem.note?.trim() ? editingItem.note : 'Pasted screenshot',
+          attachments,
+          action: editingItem.action,
+        });
+      } else {
+        onAddToReviewQueue({
+          targetName: 'Pasted screenshot',
+          tab: 'canvas',
+          note: 'Pasted screenshot — add your note here.',
+          attachments,
+        });
+      }
+    },
+    { enabled: open, allowWhenEditable: true }
+  );
 
   useEffect(() => {
     return () => {
@@ -354,6 +398,33 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
       setCopiedPayload(null);
       copiedTimerRef.current = null;
     }, 3200);
+  };
+
+  const handleExport = () => {
+    if (items.length === 0) return;
+    const lines = [
+      `# Review Queue · ${activeProject.name}`,
+      '',
+      ...items.flatMap((item, idx) => {
+        const out = [`${idx + 1}. ${item.targetName} (${TAB_DISPLAY_LABELS[item.tab] ?? item.tab})`];
+        if (item.note?.trim()) out.push(`   ${item.note.trim()}`);
+        if (item.attachments.length > 0) {
+          out.push(`   Attachments: ${item.attachments.map((a) => a.name).join(', ')}`);
+        }
+        return out;
+      }),
+      '',
+      `Exported for ${aiName} — paste this file into your chat if needed.`,
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `review-queue-${activeProject.id}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleSend = () => {
@@ -470,7 +541,7 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
         >
           <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           <span>
-            Switch your Codex chat to <strong>{activeProject.name}</strong> before sending.
+            Switch your {aiName} chat to <strong>{activeProject.name}</strong> before sending.
           </span>
         </div>
       )}
@@ -963,6 +1034,8 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
                 return (
                   <div
                     key={item.itemId}
+                    onContextMenu={(e) => queueMenu.openMenu(e, item)}
+                    title="Right-click for more actions"
                     draggable={Boolean(onReorderItem) && dragArmedId === item.itemId}
                     onDragStart={(e) => {
                       if (!onReorderItem) return;
@@ -1110,6 +1183,10 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
 
                       <textarea
                         value={item.note}
+                        onFocus={() => setFocusedItemId(item.itemId)}
+                        onBlur={() =>
+                          setFocusedItemId((prev) => (prev === item.itemId ? null : prev))
+                        }
                         onChange={(e) => onUpdateNote(item.itemId, e.target.value)}
                         rows={2}
                         className={`flex-1 rounded-lg border px-2.5 py-1.5 text-[12px] leading-snug outline-none resize-none ${
@@ -1179,7 +1256,7 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
         </div>
       )}
 
-      {/* Clean Sticky Footer — 1-click Send Queue to Codex + compact manual Copy fallback */}
+      {/* Clean Sticky Footer — 1-click Send Queue + compact manual Copy fallback */}
       <div
         className={`p-3.5 border-t shrink-0 space-y-2 ${
           darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-slate-50/90'
@@ -1202,12 +1279,12 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
             {sentFlash ? (
               <>
                 <Check className="w-4 h-4 shrink-0" />
-                <span className="truncate">Sent to Codex!</span>
+                <span className="truncate">{`Sent to ${aiName}!`}</span>
               </>
             ) : (
               <>
                 <Send className="w-4 h-4 shrink-0" />
-                <span className="truncate">Send Queue to Codex</span>
+                <span className="truncate">{`Send Queue to ${aiName}`}</span>
               </>
             )}
           </button>
@@ -1234,8 +1311,72 @@ export const ReviewQueueDrawer: React.FC<ReviewQueueDrawerProps> = ({
               </>
             )}
           </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={items.length === 0}
+            title="Download this queue as a clean .md file"
+            className={`shrink-0 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+              darkMode
+                ? 'bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Export</span>
+          </button>
         </div>
       </div>
+
+      <StudioContextMenu
+        open={queueMenu.state.open}
+        x={queueMenu.state.x}
+        y={queueMenu.state.y}
+        onClose={queueMenu.closeMenu}
+        darkMode={darkMode}
+        title={queueMenu.state.target?.targetName}
+        items={
+          queueMenu.state.target
+            ? ((): ContextMenuItem[] => {
+                const target = queueMenu.state.target as DrawerQueueItem;
+                const idx = items.findIndex((x) => x.itemId === target.itemId);
+                return [
+                  {
+                    id: 'move-top',
+                    label: 'Move to Top',
+                    icon: <ArrowUp className="w-3.5 h-3.5" />,
+                    disabled: idx <= 0 || !onReorderItem,
+                    onSelect: () => {
+                      if (idx > 0 && onReorderItem) onReorderItem(idx, 0);
+                    },
+                  },
+                  {
+                    id: 'open-tab',
+                    label: 'Open in Tab',
+                    icon: <ArrowUpRight className="w-3.5 h-3.5" />,
+                    disabled: !onJumpToItem,
+                    onSelect: () => onJumpToItem?.(target),
+                  },
+                  {
+                    id: 'duplicate',
+                    label: 'Duplicate',
+                    icon: <CopyPlus className="w-3.5 h-3.5" />,
+                    disabled: !onDuplicateItem,
+                    onSelect: () => onDuplicateItem?.(target.itemId),
+                  },
+                  {
+                    id: 'delete',
+                    label: 'Delete',
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    danger: true,
+                    dividerBefore: true,
+                    onSelect: () => onRemoveItem(target.itemId),
+                  },
+                ];
+              })()
+            : []
+        }
+      />
     </aside>
     </div>
   );
