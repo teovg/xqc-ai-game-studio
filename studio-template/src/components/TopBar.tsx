@@ -63,7 +63,7 @@ interface TopBarProps {
   kanbanReviewCount: number;
   activityByGame?: Record<string, { activeCount: number; readyCount: number; buildNumber?: number }>;
   onOpenShortcuts?: () => void;
-  liveStatus?: 'live' | 'reconnecting';
+  liveStatus?: 'live' | 'reconnecting' | 'demo';
   crashSummary?: string | null;
   assistantName?: string;
   dailiesCount?: number;

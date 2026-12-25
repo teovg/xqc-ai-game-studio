@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import type {
   BibleToStorySyncEntry,
@@ -21,25 +21,37 @@ import { TopBar, type StudioTab } from './components/TopBar';
 import { CommandPalette } from './components/CommandPalette';
 import { ReviewQueueDrawer, getQueueItemCategory, type DrawerQueueItem } from './components/ReviewQueueDrawer';
 import { ShortcutSheetModal } from './components/ShortcutSheetModal';
+import { TabErrorBoundary } from './components/TabErrorBoundary';
+import { FloatingRefPin } from './components/FloatingRefPin';
+import { GlobalMiniAudioBar } from './components/GlobalMiniAudioBar';
+import { DailiesReviewModal, buildDailiesItems, type DailiesItem } from './components/DailiesReviewModal';
+import { createStudioClient, type StudioClient, type StudioLiveStatus } from './utils/studioClient';
+import { setGlobalAudioMuted } from './utils/globalAudioBus';
 import { hasActiveLocalUndo, isEditableTarget } from './hooks/useStudioHistory';
-import { HelpModal, AskCodexPopover } from './components/HelpAndAskModals';
+import { HelpModal, AskAiPopover } from './components/HelpAndAskModals';
 import { MediaLightbox } from './components/MediaLightbox';
 import { ResizeHandle } from './components/ResizeHandle';
 import { ModuleTour } from './components/ModuleTour';
-import { IdeasCanvasTab } from './tabs/IdeasCanvasTab';
-import { GameBibleTab } from './tabs/GameBibleTab';
-import { GalleryTab } from './tabs/GalleryTab';
-import { Model3DInspectorTab } from './tabs/Model3DInspectorTab';
-import { UiHudPreviewTab } from './tabs/UiHudPreviewTab';
-import { SystemsStoryTab } from './tabs/SystemsStoryTab';
-import { AnimationMocapTab } from './tabs/AnimationMocapTab';
-import { KanbanOfficeTab } from './tabs/KanbanOfficeTab';
-import { SoundsLabTab } from './tabs/SoundsLabTab';
 import {
   getPendingGlbCount,
   subscribeGlbQueue,
 } from './components/glbThumbnailEngine';
 import type { AttachedMedia } from './components/FloatingPromptBox';
+
+// Lazy-loaded workspaces so initial load stays lean and Three.js only loads when needed
+const IdeasCanvasTab = lazy(() => import('./tabs/IdeasCanvasTab').then((m) => ({ default: m.IdeasCanvasTab })));
+const GameBibleTab = lazy(() => import('./tabs/GameBibleTab').then((m) => ({ default: m.GameBibleTab })));
+const GalleryTab = lazy(() => import('./tabs/GalleryTab').then((m) => ({ default: m.GalleryTab })));
+const Model3DInspectorTab = lazy(() =>
+  import('./tabs/Model3DInspectorTab').then((m) => ({ default: m.Model3DInspectorTab }))
+);
+const UiHudPreviewTab = lazy(() => import('./tabs/UiHudPreviewTab').then((m) => ({ default: m.UiHudPreviewTab })));
+const SystemsStoryTab = lazy(() => import('./tabs/SystemsStoryTab').then((m) => ({ default: m.SystemsStoryTab })));
+const AnimationMocapTab = lazy(() =>
+  import('./tabs/AnimationMocapTab').then((m) => ({ default: m.AnimationMocapTab }))
+);
+const KanbanOfficeTab = lazy(() => import('./tabs/KanbanOfficeTab').then((m) => ({ default: m.KanbanOfficeTab })));
+const SoundsLabTab = lazy(() => import('./tabs/SoundsLabTab').then((m) => ({ default: m.SoundsLabTab })));
 
 declare global {
   interface Window {
@@ -162,12 +174,18 @@ export default function App() {
 
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [helpOpen, setHelpOpen] = useState<boolean>(initial.openGuide);
-  const [askCodexOpen, setAskCodexOpen] = useState<boolean>(false);
+  const [askAiOpen, setAskAiOpen] = useState<boolean>(false);
+  const [dailiesOpen, setDailiesOpen] = useState<boolean>(false);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerOpen, setBibleDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerWidth, setBibleDrawerWidth] = useState<number>(500);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [liveStatus, setLiveStatus] = useState<StudioLiveStatus>('demo');
+  const [assistantName, setAssistantName] = useState<string>('AI');
+  const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
   const [crashSummary, setCrashSummary] = useState<string | null>(null);
+  const [tabResetNonce, setTabResetNonce] = useState<number>(0);
+  const studioClientRef = useRef<StudioClient | null>(null);
   const [pendingPinnedCanvasMedia, setPendingPinnedCanvasMedia] = useState<{
     title: string;
     src?: string;
@@ -318,11 +336,50 @@ export default function App() {
     return () => window.removeEventListener('studio:pin-to-canvas', onPin);
   }, [triggerInfoToast]);
 
-  // Sync URL query params cleanly on switch
+  // Connect live Studio client (falls back cleanly to demo mode when no local server.mjs is running)
+  useEffect(() => {
+    const client = createStudioClient({
+      onStateChange: (next) => {
+        setLiveStatus(next.status);
+        setAssistantName(next.assistantName || 'AI');
+        setUpdateAvailable(next.updateAvailable);
+        if (next.crashSummary) setCrashSummary(next.crashSummary);
+      },
+    });
+    studioClientRef.current = client;
+    client.start();
+    return () => {
+      client.stop();
+      studioClientRef.current = null;
+    };
+  }, []);
+
+  // Keep global audio bus mute state synced with Studio master mute
+  useEffect(() => {
+    setGlobalAudioMuted(masterMuted);
+  }, [masterMuted]);
+
+  // Sync URL query params + browser Back/Forward navigation
+  const isPopStateNavRef = useRef(false);
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseUrlParams();
+      isPopStateNavRef.current = true;
+      setActiveGame(parsed.game);
+      setActiveTab(parsed.tab);
+      if (parsed.assetId) setInspected3DAssetId(parsed.assetId);
+      setHelpOpen(parsed.openGuide);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     const url = new URL(window.location.href);
+    const prevGame = url.searchParams.get('game');
+    const prevTab = url.searchParams.get('tab');
     url.searchParams.set('game', activeGame);
-    if (helpOpen && url.searchParams.get('tab') === 'welcome') {
+    if (helpOpen && prevTab === 'welcome') {
       // Preserve ?tab=welcome while the Welcome Guide is open
     } else {
       url.searchParams.set('tab', activeTab);
@@ -330,7 +387,20 @@ export default function App() {
     if (!helpOpen) {
       url.searchParams.delete('guide');
     }
-    window.history.replaceState({}, '', url.toString());
+    try {
+      window.sessionStorage.setItem('studio:lastState', JSON.stringify({ game: activeGame, tab: activeTab }));
+    } catch {
+      // ignore storage errors
+    }
+    if (isPopStateNavRef.current) {
+      isPopStateNavRef.current = false;
+      return;
+    }
+    if (prevGame && prevTab && (prevGame !== activeGame || prevTab !== activeTab)) {
+      window.history.pushState({}, '', url.toString());
+    } else {
+      window.history.replaceState({}, '', url.toString());
+    }
   }, [activeGame, activeTab, helpOpen]);
 
   // Apply Light/Dark class & persist to localStorage
@@ -394,10 +464,12 @@ export default function App() {
         // Strict LIFO: close only the topmost open layer
         if (shortcutsOpen) {
           setShortcutsOpen(false);
+        } else if (dailiesOpen) {
+          setDailiesOpen(false);
         } else if (searchOpen) {
           setSearchOpen(false);
-        } else if (askCodexOpen) {
-          setAskCodexOpen(false);
+        } else if (askAiOpen) {
+          setAskAiOpen(false);
         } else if (helpOpen) {
           setHelpOpen(false);
           setActiveTab(prevTabBeforeWelcomeRef.current);
@@ -420,9 +492,10 @@ export default function App() {
       if (lower === 'q' || lower === 'b') {
         const layerOpen =
           shortcutsOpen ||
+          dailiesOpen ||
           searchOpen ||
           helpOpen ||
-          askCodexOpen ||
+          askAiOpen ||
           document.querySelector('[role="dialog"], [role="menu"]') !== null;
         if (layerOpen) return;
         if (lower === 'q') {
@@ -443,8 +516,9 @@ export default function App() {
     handleRunUndo,
     helpOpen,
     shortcutsOpen,
+    dailiesOpen,
     searchOpen,
-    askCodexOpen,
+    askAiOpen,
     queueDrawerOpen,
     bibleDrawerOpen,
     activeTab,
@@ -791,7 +865,7 @@ export default function App() {
       [gameSnapshot]: (prev[gameSnapshot] || 1) + 1,
     }));
     triggerUndoToast(
-      `Sent ${matched.length} ${cat} item${matched.length === 1 ? '' : 's'} to Codex · ${activeProject.name}`,
+      `Sent ${matched.length} ${cat} item${matched.length === 1 ? '' : 's'} to ${assistantName} · ${activeProject.name}`,
       () => {
         setQueuesByGame((prev) => ({
           ...prev,
@@ -880,14 +954,44 @@ export default function App() {
       ...prev,
       [gameSnapshot]: (prev[gameSnapshot] || 1) + 1,
     }));
+    void studioClientRef.current?.sendQueue({
+      projectId: gameSnapshot,
+      revision: currentRevision,
+      items: snapshot,
+    });
     triggerUndoToast(
-      `Sent ${snapshot.length} item${snapshot.length === 1 ? '' : 's'} to Codex · ${activeProject.name}`,
+      `Sent ${snapshot.length} item${snapshot.length === 1 ? '' : 's'} to ${assistantName} · ${activeProject.name}`,
       () => {
         setQueuesByGame((prev) => ({ ...prev, [gameSnapshot]: snapshot }));
         setSentHistory((prev) => prev.filter((rec) => rec.id !== sentRecordId));
       }
     );
-  }, [activeGame, activeProject.name, currentQueue, currentRevision, triggerUndoToast]);
+  }, [activeGame, activeProject.name, assistantName, currentQueue, currentRevision, triggerUndoToast]);
+
+  const dailiesCount = useMemo(
+    () => buildDailiesItems(dataset, activeGame).length,
+    [dataset, activeGame]
+  );
+
+  const handleResetLayout = useCallback(() => {
+    setBibleDrawerWidth(500);
+    setTabResetNonce((n) => n + 1);
+    triggerInfoToast('Reset panel layout to defaults');
+  }, [triggerInfoToast]);
+
+  const handleDropItemToQueue = useCallback(
+    (payload: { targetId?: string; targetName: string; tab: StudioTab; previewUrl?: string }) => {
+      handleAddToReviewQueue({
+        targetId: payload.targetId,
+        targetName: payload.targetName,
+        tab: payload.tab,
+        note: `Review and refine ${payload.targetName}`,
+        attachments: payload.previewUrl ? [{ name: payload.targetName, previewUrl: payload.previewUrl }] : [],
+        action: 'note',
+      });
+    },
+    [handleAddToReviewQueue]
+  );
 
   const galleryNeedsLookCount = useMemo(
     () =>
@@ -965,8 +1069,14 @@ export default function App() {
         onToggleMasterMute={() => setMasterMuted((v) => !v)}
         smoothPlay={smoothPlay}
         onToggleSmoothPlay={() => setSmoothPlay((v) => !v)}
-        askCodexOpen={askCodexOpen}
-        onToggleAskCodex={() => setAskCodexOpen((v) => !v)}
+        askCodexOpen={askAiOpen}
+        onToggleAskCodex={() => setAskAiOpen((v) => !v)}
+        assistantName={assistantName}
+        dailiesCount={dailiesCount}
+        onOpenDailies={() => setDailiesOpen(true)}
+        onDropItemToQueue={handleDropItemToQueue}
+        updateAvailable={updateAvailable}
+        onReloadStudio={() => window.location.reload()}
         reviewQueueCount={currentQueue.length}
         queueOpen={queueDrawerOpen}
         onOpenReviewQueue={() => {
@@ -984,7 +1094,7 @@ export default function App() {
         kanbanReviewCount={kanbanReviewCount}
         activityByGame={activityByGame}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        liveStatus="live"
+        liveStatus={liveStatus}
         crashSummary={crashSummary}
       />
 
@@ -1050,6 +1160,23 @@ export default function App() {
       {/* Main Active Studio Workspace + Docked Push-Aside Review Queue */}
       <main className="flex-1 flex min-h-0 overflow-hidden">
         <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+        <TabErrorBoundary
+          tabLabel={activeTab}
+          darkMode={darkMode}
+          resetKey={`${activeGame}:${activeTab}:${tabResetNonce}`}
+          onReset={() => setTabResetNonce((n) => n + 1)}
+        >
+        <Suspense
+          fallback={
+            <div
+              className={`flex-1 flex items-center justify-center text-[13px] ${
+                darkMode ? 'bg-slate-950 text-slate-400' : 'bg-[#f8f9fb] text-slate-500'
+              }`}
+            >
+              Loading workspace…
+            </div>
+          }
+        >
         {activeTab === 'canvas' && (
           <IdeasCanvasTab
             dataset={dataset}
@@ -1234,6 +1361,8 @@ export default function App() {
             onTriggerUndoToast={triggerUndoToast}
           />
         )}
+        </Suspense>
+        </TabErrorBoundary>
         </div>
 
         {/* Docked Slide-Over Game Bible Drawer (Right-to-Left beside any workspace!) */}
@@ -1242,6 +1371,7 @@ export default function App() {
             <ResizeHandle
               side="left"
               width={bibleDrawerWidth}
+              defaultSize={500}
               minWidth={380}
               maxWidth={760}
               onResize={setBibleDrawerWidth}
@@ -1254,6 +1384,19 @@ export default function App() {
                 darkMode ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-200'
               }`}
             >
+              <TabErrorBoundary
+                tabLabel="Game Bible"
+                darkMode={darkMode}
+                resetKey={`bible-drawer:${activeGame}:${tabResetNonce}`}
+                onReset={() => setTabResetNonce((n) => n + 1)}
+              >
+              <Suspense
+                fallback={
+                  <div className={`flex-1 flex items-center justify-center text-[12px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Loading Game Bible…
+                  </div>
+                }
+              >
               <GameBibleTab
                 dataset={dataset}
                 activeGame={activeGame}
@@ -1280,6 +1423,8 @@ export default function App() {
                   setHighlightId(nodeId);
                 }}
               />
+              </Suspense>
+              </TabErrorBoundary>
             </div>
           </div>
         )}
@@ -1289,6 +1434,7 @@ export default function App() {
           open={queueDrawerOpen}
           onClose={() => setQueueDrawerOpen(false)}
           activeProject={activeProject}
+          assistantName={assistantName}
           revision={currentRevision}
           items={currentQueue}
           activeBatch={activeBatch}
@@ -1323,6 +1469,9 @@ export default function App() {
         dataset={dataset}
         activeGame={activeGame}
         darkMode={darkMode}
+        assistantName={assistantName}
+        onOpenDailies={() => setDailiesOpen(true)}
+        onResetLayout={handleResetLayout}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         onToggleQueue={() => setQueueDrawerOpen((v) => !v)}
         onToggleBibleDrawer={() => {
@@ -1340,6 +1489,44 @@ export default function App() {
           if (game) setActiveGame(game);
           setActiveTab(tab);
           setHighlightId(selectId ?? null);
+        }}
+      />
+
+      {/* Cross-Tab Dailies Review Reel */}
+      <DailiesReviewModal
+        open={dailiesOpen}
+        onClose={() => setDailiesOpen(false)}
+        dataset={dataset}
+        activeGame={activeGame}
+        darkMode={darkMode}
+        assistantName={assistantName}
+        onApproveItem={(item: DailiesItem) => {
+          handleAddToReviewQueue({
+            targetId: item.targetId,
+            targetName: item.title,
+            tab: item.tab,
+            note: `Approved ${item.title} in Dailies review.`,
+            attachments: item.image ? [{ name: item.title, previewUrl: item.image }] : [],
+            action: 'approve',
+          });
+        }}
+        onRequestChangeItem={(item: DailiesItem, note: string) => {
+          handleAddToReviewQueue({
+            targetId: item.targetId,
+            targetName: item.title,
+            tab: item.tab,
+            note,
+            attachments: item.image ? [{ name: item.title, previewUrl: item.image }] : [],
+            action: 'request-change',
+          });
+        }}
+        onOpenInTab={(tab, targetId) => {
+          setDailiesOpen(false);
+          setHelpOpen(false);
+          if (tab === 'bible') setBibleDrawerOpen(false);
+          prevTabBeforeWelcomeRef.current = tab;
+          setActiveTab(tab);
+          setHighlightId(targetId);
         }}
       />
 
@@ -1366,21 +1553,35 @@ export default function App() {
         darkMode={darkMode}
       />
 
-      {/* Clickable Ask Codex Anything Micro-Popover */}
-      <AskCodexPopover
-        open={askCodexOpen}
-        onClose={() => setAskCodexOpen(false)}
+      {/* Clickable Ask AI Anything Micro-Popover */}
+      <AskAiPopover
+        open={askAiOpen}
+        onClose={() => setAskAiOpen(false)}
         activeProject={activeProject}
+        assistantName={assistantName}
         darkMode={darkMode}
         onQueueQuestion={(q) =>
           handleAddToReviewQueue({
-            targetName: 'Ask Codex Question',
+            targetName: `Ask ${assistantName} Question`,
             tab: activeTab,
             note: q,
             attachments: [],
             action: 'note',
           })
         }
+      />
+
+      {/* PureRef-style Floating Reference Pin */}
+      <FloatingRefPin darkMode={darkMode} />
+
+      {/* Persistent Global Mini-Audio Bar when listening outside Sounds Lab */}
+      <GlobalMiniAudioBar
+        activeTab={activeTab}
+        darkMode={darkMode}
+        onJumpToSound={(soundId) => {
+          setActiveTab('sounds');
+          setHighlightId(soundId);
+        }}
       />
 
       {/* Global Click-to-Preview Lightbox for Images & Attached Files */}
