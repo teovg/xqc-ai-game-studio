@@ -1,52 +1,112 @@
-# Playtest Menu (`\`), Free-Cam (`Shift+\`), Live Tweaks & 2-Tier E2E Gate
+# In-Game Agentic Debug, Click-to-Chat Selector (`Shift+\`), Showcase Rooms (`\`) & 2-Tier E2E Gate
 
 Pointers: Studio Hub & `.studio/*.json` contracts → `references/studio-architecture.md`; Studio views & gameplay loop builder → `references/studio-views.md`; HUD/UI tokens & review blockers → `references/ui-and-game-hud-craft.md`.
 
 ## Contents
-- [§1 Adaptive Playtest Menu (`\`), Free-Cam (`Shift+\`), Live Tweaks & RAM Guard](#1-adaptive-playtest-menu--free-cam-shift-live-tweaks--ram-guard)
-- [§2 2-Tier Automated E2E Gate](#2-2-tier-automated-e2e-gate)
+- [§1 Precision Click-to-Chat Selector (`Shift+\`), Ref Paste & Live Object State/Feel Sliders (`\`)](#1-precision-click-to-chat-selector-shift-ref-paste--live-object-statefeel-sliders-)
+- [§2 Genre-Adaptive In-Game Showcase Rooms (Asset Zoo & 3C Mechanics Gym)](#2-genre-adaptive-in-game-showcase-rooms-asset-zoo--3c-mechanics-gym)
+- [§3 Closed-Loop Agentic Debugging Protocol (Multi-Engine AI Bridge & Watchdogs)](#3-closed-loop-agentic-debugging-protocol-multi-engine-ai-bridge--watchdogs)
+- [§4 2-Tier Automated E2E Gate, 4-Bot Matrix & 6-Step Verification](#4-2-tier-automated-e2e-gate-4-bot-matrix--6-step-verification)
 
 ---
 
-## 1. Adaptive Playtest Menu (`\`), Free-Cam (`Shift+\`), Live Tweaks & RAM Guard
+## 1. Precision Click-to-Chat Selector (`Shift+\`), Ref Paste & Live Object State/Feel Sliders (`\`)
 
-Auto-strip from release builds. Physical keys avoid collisions (`F1–F5`/`F7–F11` UE5 PIE, `F5–F11` Godot 4.4+, `F6`/`F7` Chrome/Edge, `Insert` on 60%/65% Wooting):
-**`\` (`e.code === "Backslash"`)** opens Playtest Menu; **`Shift+\`** opens Quick Note / Free-Cam (suppressed in focused inputs). Show corner pill `\ Menu · Shift+\ Inspect`, clickable buttons, and 1-click remap persisted in **`.studio/playtest-prefs.json`** (handles ANSI 60% & ISO ES/UK/DE keyboards cleanly). **Auto-hide the debug pill** during automated Studio/Story/E2E/promo screenshots so captures stay 100% clean. Mention both keys in chat on playable builds.
+Auto-strip ALL debug UI, bridges, watchdogs, and Showcase Rooms from release builds. Physical keys avoid collisions (`F1–F5`/`F7–F11` UE5 PIE, `F5–F11` Godot 4.4+, `F6`/`F7` Chrome/Edge, `Insert` on 60%/65% Wooting):
+**`\` (`e.code === "Backslash"`)** opens the Playtest & Debug Menu; **`Shift+\`** opens Precision Click-to-Chat Inspect & Free-Cam (suppressed in focused text inputs). Show a quiet corner pill `\ Menu · Shift+\ Inspect`, clickable buttons, and 1-click remap persisted in **`.studio/playtest-prefs.json`** (ANSI 60% & ISO ES/UK/DE safe). **Auto-hide the debug pill** during automated Studio/Story/E2E/promo screenshots so captures stay 100% clean. Mention both keys in chat on playable builds.
 
-- **`Shift+\` Paused Free-Cam & Sub-Part Picker**: pause → capture clean frame *before* overlay (WebGL w/o `preserveDrawingBuffer`: synchronous `renderer.render(scene, camera)` before `canvas.toBlob()`).
-  Unlock Free-Cam (`WASD` + Mouse Look + Scroll speed), hover outline + name tag, Parent ↔ Child Breadcrumb (`Tab`/`Scroll`).
-  Save `{ targetType: "3d"|"ui", entityId, subPartId, hierarchyPath[], [x,y,z] or rect, sceneId, tick, seed }`, Region Crop Box/Rect/Circle/Arrow (crop + full frame), note (`Enter` send, `Esc` cancel), and 30 s CPU-only rolling JSON buffer → `.studio/flagged/`.
-- **Playtest Wave (`/api/voice-note`)**: corner pill `● Mic ON · N notes saved`; auto-captures screenshot + scene/UI state per spoken note.
-- **Web middleware**: Vite dev-only (`apply: 'serve'`, `server: { host: '127.0.0.1' }`, `Host` + `Origin`/`Sec-Fetch-Site: same-origin`): `POST /__studio/flag` (`fetch()`, avoids `sendBeacon` 64 KB cap), `POST /__studio/play-lock` (releases on `visibilitychange` `hidden` & `pagehide`).
-  Offer `Replay to this exact moment` on deterministic builds; magenta-checker shader-fail fallback.
-- **`\` Live World Inspector** (`github.com/saturadev/satura-space`, `saturaspace.com/docs/tuner`): game-tailored controls for real lights, fog/post-process, cameras, characters/enemies, physics/vehicles, audio, HUD.
-  `Pick Object` raycast + 60 FPS tuning + Spotlight `Focus Mode` (`Point camera at this`) → `.studio/live-tweaks.json` with `Reset Selected`, `Revert All`, `Apply Permanently (Send to AI)` (`action: "apply-live-tweaks"` → `review-queue.json` + bumps `inbox-state.json`).
-  Translucent side panel, ≥13 px, WCAG AA, tabular numerals, search (`references/ui-and-game-hud-craft.md`).
-- **Core controls & Genre-Adaptive In-Game AI Debug Panel (SRDebugger · Unreal Gameplay Debugger · Satura · ImGui patterns)**:
-  - **Tailor to the actual game (never a generic boilerplate menu):** Design the in-game `\` Debug & Playtest Panel around *this specific game's* core mechanics and friction points — e.g., *combat/roguelike*: hitbox/hurtbox + i-frame flash + spawn any enemy/boss + instant upgrade roll; *driving/survival*: fuel/speed/handling sliders + force next highway event + time-of-day/weather scrub; *tower defense*: wave jump + range/path rings + instant gold; *sports/arcade*: ball-arc/physics trail + instant overtime + AI difficulty flip; *platformer*: jump-arc ghost + coyote indicator + checkpoint warp.
-  - **Essentials**: `Master Volume / Mute` (also Title Screen), Camera & Feel sliders (`Distance/Height/Side Offset/FOV/Game Speed`), `Freeze Timers`, `Clean Arena / Hide Clutter`, `Reset Visuals`, **`Save shot to Canvas / Story step…`** (captures clean frame straight to Studio without leaving the game), and `"3-Second Feature Test"` (`Test [New Feature] — Full Meter`).
-  - **Pinned Live-Tuning Mini-HUD (SRDebugger / Satura)**: let the streamer pin 2–4 favorite sliders on screen while closing the rest of `\` so feel tweaks happen live during combat without reopening the menu.
-  - **Modular Visual Debug Layers (Unreal Gameplay Debugger / Godot Theatre)**: 1-click toggles (and AI-callable via `window.__GAME_DEBUG__` or MCP!) for **`1` Hitboxes & Colliders**, **`2` NavMesh & Agent Paths**, **`3` AI Brain State & Sight/Hearing Cones**, **`4` Audio Emitters**, **`5` Frametime Sparkline (`p95`)** — plus crosshair-lock onto any enemy/NPC to inspect its live state & variables!
-  - **Step-Frame, Watchers & 1-Click "Save Bug Repro Bundle" (Deterministic Replay)**: add **`+1 Frame Step`** (while paused), live **Variable Watchers** (3–5 key fields flashing on change: `PlayerState`, `Grounded`, `Velocity`, `EnemyAI`, `Cooldown`), and a 1-click **`Save Bug Repro → AI`** button that dumps `.studio/flagged/repro-<ts>.json` (clean frame + optional hitbox/navmesh frame + 30 s input/state-delta ring buffer + RNG seed + exact tick + console errors) so the AI replays deterministically to the exact failing frame and turns it into a permanent regression fixture!
-  - When adding a new character from a phone video (`references/tools-and-pipelines.md §5`), wire a **1-key instant test-spawn** (e.g., `"Press Enter to start directly facing [Name]"`) alongside the unchanged regular opening, plus a short `.mp4` animation preview.
-  - Also spawn/teleport/Skip Phase/God Mode/infinite resources/slow-mo (`1x/0.5x/0.25x`)/freeze-frame/guides/Visual Style Switcher.
-- **Lock, RAM Headroom Guard & background jobs**:
-  - Refresh `.studio/play-active.lock` every 3–5 s (12–15 s TTL) so bots/PIE writes never hijack play (`"Hit Esc when ready to apply updates"`). Cloud prompts/art/builds stay active at `BelowNormal` priority; `"Smooth Play"` writes `.studio/play-lock-override.json`.
-  - **Windows RAM Headroom Guard**: before running heavy engine rebuilds or automation tests while a playtest is open (e.g., a UE5 playtest holding ~12–14 GB RAM), check **free Windows RAM** alongside GPU/VRAM. If `< 6 GB` headroom remains, pause and ask in 1 plain line: *"The open playtest is using ~X GB RAM, leaving low memory for the rebuild — close it so I can rebuild and test?"* before closing the active run.
+### Precision Click-to-Chat Selector (`Shift+\` — `React Grab` / `Stagewise` for Games)
+When the streamer presses **`Shift+\`** (or clicks `Inspect`), pause simulation cleanly and capture a clean frame *before* drawing any overlay (WebGL w/o `preserveDrawingBuffer`: synchronous `renderer.render(scene, camera)` before `canvas.toBlob()`):
+- **Unlock Free-Cam & Multi-Layer Hover Pick:** `WASD` + Mouse Look + Scroll speed. Hover highlights the exact target with a crisp outline + plain-English tag (e.g., `Streetball Guard › Left Sneaker` or `HUD › Health Bar › Low-Oil Fill`).
+- **Parent ↔ Child Hierarchy Stepping (`Tab` / Mouse Wheel):** step cleanly up/down the real scene or UI tree (`Room / Zone` ↔ `Character / Prop` ↔ `Sub-Mesh / Material / Light / VFX` or `HUD Panel` ↔ `Widget` ↔ `Label`) so the user always grabs the exact scope they mean. Support **`Shift+Click` Multi-Select** for cross-object requests (*"make this tower's stone match that wall"*).
+- **Exact Source-Mapped Selector Payload (zero ambiguity for AI):** every click captures NOT just pixels, but the exact runtime + code handle:
+  `{ targetType: "3d"|"2d"|"ui"|"light"|"vfx"|"audio", entityId, subPartId, meshOrNodeName, materialOrShaderId, assetPath, sourceFileHint, hierarchyPath[], worldPos, screenRect, currentState, sceneId, tick, seed }`.
+- **Instant In-Game Chat Bubble + Reference Image Paste (`Ctrl+V` / Drag-Drop):**
+  - Clicking a target opens a compact floating **Direction Box** right next to the object showing its locked target chip(s) (`[Guard › Visor]`, clickable to adjust Parent/Child).
+  - Supports **pasting reference images (`Ctrl+V`) or dragging images/clips** straight into the in-game chat box (*"make the visor glow like this screenshot"*), optional **Circle / Box / Arrow / Region Crop** markup over the frozen frame, and voice dictation (`● Mic ON · N notes saved` via `/api/voice-note`).
+  - Pressing **`Enter`** saves `{ selectorPayload, cleanFrame, markedFrame?, regionCrop?, referenceAttachments[], 30sCpuRingBuffer }` into `.studio/flagged/` and enqueues a structured item straight into `.studio/review-queue.json` (bumping `inbox-state.json`). Also include a 1-click **`Copy AI Selector`** clipboard button (like `react-grab`) for instant paste into Claude Code, Codex, Cursor, or any AI chat.
+
+### Live Object State Switcher & Feel Sliders (`\` — Satura Tuner · SRDebugger · Genre-Adaptive)
+**Tailor to this specific game (never build a generic boilerplate menu):**
+- **Context-Aware Object State Switcher (Inspect Rare/Fast States Live):** clicking any object in `\` (`Pick Object` raycast + Spotlight `Focus Mode`) or `Shift+\` exposes **1-click State Preview pills** tailored to that object so the streamer can visually inspect every state without grinding 10 minutes to trigger it:
+  - *Characters / Enemies:* `Idle | Walk | Run | Attack | Hit-React | Low-HP / Damaged | Buffed | Ragdoll / Death` + anim speed (`0.1x–1x`), `Freeze Pose`, `Turnaround Spin`.
+  - *Props / Interactables / Towers / Vehicles:* `Pristine | Worn | Damaged | On Fire / Broken | Upgraded Lv1–3 | Active / Powered | Highlighted / Lootable`.
+  - *Environment / Lighting / Weather:* `Dawn | Noon | Sunset | Night | Storm`, fog density, key-light angle/warmth, exposure, Visual Style Switcher.
+  - *HUD Widgets:* `Normal | Low Health | Cooldown | Boss Phase | Critical Hit Flash | Long Labels Stress`.
+- **Genre-Specific Playtest Controls:**
+  - *Combat / Roguelike:* hitbox/hurtbox + i-frame flash + spawn any enemy/boss + instant upgrade roll + God Mode.
+  - *Driving / Survival:* fuel/speed/handling/grip sliders + force next highway event + time-of-day/weather scrub.
+  - *Tower Defense:* wave jump + range/path rings + instant gold + 2×/4× speed.
+  - *Sports / Arcade:* ball-arc/physics trail + instant overtime + AI difficulty flip.
+  - *Platformer:* jump-arc ghost + coyote/jump-buffer indicator + checkpoint warp.
+- **Pinned Live-Tuning Mini-HUD (SRDebugger / Satura):** let the streamer pin 2–4 favorite sliders (`Camera Distance/FOV`, `Move Speed`, `Glow`, `Gravity`, `Light Warmth`, `Game Speed`) onto a slim corner HUD and close the rest of `\` to tune feel live in gameplay. Always provide `Reset Object`, `Revert All`, and **`Apply Permanently (Send to AI)`** (`action: "apply-live-tweaks"` → `.studio/live-tweaks.json` + `review-queue.json`) so the AI writes the *exact* tuned values into code.
+- **Essentials & Modular Visual Debug Layers (`1–5`):**
+  - Always include `Master Volume / Mute` (also on Title Screen), `Freeze Timers`, `Clean Arena / Hide Clutter`, **`+1 Frame Step`** (while paused), **Variable Watchers** (3–5 key live fields flashing on change), **`Save shot to Canvas / Story step…`**, `"3-Second Feature Test"` (`Test [New Feature] — Full Meter`), and **1-click `Save Bug Repro → AI`** (`.studio/flagged/repro-<ts>.json`).
+  - **Modular Visual Debug Layers** (toggleable by user OR AI bridge): **`1` Hitboxes & Colliders**, **`2` NavMesh & Agent Paths**, **`3` AI Brain State & Vision/Hearing Cones**, **`4` Audio Emitters**, **`5` Frametime Sparkline (`p95`)** + crosshair-lock onto any NPC to inspect its live state/variables.
+  - When adding a new character from a phone video (`references/tools-and-pipelines.md §5`), wire a **1-key instant test-spawn** (e.g., `"Press Enter to start directly facing [Name]"`) alongside the unchanged regular opening + short `.mp4` preview.
+- **Web middleware, Lock & Windows RAM Headroom Guard:**
+  - Vite dev-only (`apply: 'serve'`, `server: { host: '127.0.0.1' }`, strict `Host` + `Origin`/`Sec-Fetch-Site: same-origin`): `POST /__studio/flag` (`fetch()`, avoids `sendBeacon` 64 KB cap), `POST /__studio/play-lock` (releases on `visibilitychange` `hidden` & `pagehide`). Magenta-checker shader-fail fallback; offer `Replay to this exact moment` on deterministic builds.
+  - Translucent side panel, ≥13 px, WCAG AA, tabular numerals, instant search (`references/ui-and-game-hud-craft.md`).
+  - Refresh `.studio/play-active.lock` every 3–5 s (12–15 s TTL) so bots/PIE writes never hijack live play (`"Hit Esc when ready to apply updates"`). Cloud prompts/art/builds stay at `BelowNormal`; `"Smooth Play"` writes `.studio/play-lock-override.json`.
+  - **Windows RAM Headroom Guard:** before heavy engine rebuilds/tests while a playtest is open (e.g. UE5 holding ~12–14 GB RAM), check **free Windows RAM** alongside VRAM. If `< 6 GB` remains, pause and ask in 1 plain line (*"The open playtest is using ~X GB RAM, leaving low memory for the rebuild — close it so I can rebuild and test?"*) before closing the active run.
 
 ---
 
-## 2. 2-Tier Automated E2E Gate
+## 2. Genre-Adaptive In-Game Showcase Rooms (Asset Zoo & 3C Mechanics Gym)
 
-- **Tier 1 Fast Smoke (~15–30 s)**: hot-reload/PIE + screenshot + error log + FPS.
-- **Tier 2 Full E2E**: boot → menu → core loop/interactables → win/lose → Day/Night lighting/exposure/HUD screenshots → loudness → FPS.
+Bring the AAA studio **Asset Zoo / Test Gym** workflow directly inside the running game via a dev-only **`Showcase Rooms`** switcher inside `\` (auto-stripped on release) — like the Studio Assets tab, but **live under real engine lighting, shaders, physics, and animations**.
+
+**Rule of Restraint (Always Adapt to the Actual Game):** NEVER bloat a small 2D arcade or puzzle game with 5 empty 3D rooms. Build *only* the rooms that serve *this* game's real spaces and mechanics:
+- **1. Asset Zoo (Grouped by Real Game Space / Purpose):**
+  - Partitioned rooms, aisles, or pedestals grouping assets by where/how they are used in the game (e.g., *Cast & Enemies Bay*, *Weapons & Pickups Rack*, *Level 1 Props & Cluster Vignettes*, *Towers / Vehicles Bay*).
+  - Include a **1.7m human scale reference**, a **Lighting / Atmosphere switcher** (`Day | Night | Fog | Neutral Studio`) to spot broken roughness/materials immediately, and **click-any-object State Preview** (`Normal | Damaged | Active | Animated`) + full **`Shift+\` Click-to-Chat + Reference Paste** right inside the Zoo!
+- **2. 3C / Mechanics Gym (Movement, Combat, Physics or Handling Games):**
+  - Clean metric grid floor (`1m / 2.5m / 5m` markers), jump/mantle/ramp/cover blocks sized to real player metrics, target dummy with live hitboxes + damage numbers, and 1-click enemy/wave spawner pad so controls, camera, and combat feel can be verified in 3 seconds with zero campaign setup.
+- **3. Lighting, Material & VFX Room (Visually Rich 3D/Shader Games — Optional):**
+  - Side-by-side material/shader calibration pedestals, looping VFX emitters, and weather/post-process scrubber.
+- **Genre Mapping Examples:** *3D Action / Survival* → Asset Zoo (Cast + Props Vignettes) + 3C Mechanics Gym; *Racing / Driving* → Garage Showroom (car states/paints/damage) + Handling Test Track; *Tower Defense* → Towers & Enemies Zoo + Range/Path Test Lane; *2D Card / Tactics* → Card, Relic & VFX Showcase Board.
+
+---
+
+## 3. Closed-Loop Agentic Debugging Protocol (Multi-Engine AI Bridge & Watchdogs)
+
+Static code inspection and `exit 0` compiles never catch runtime physics, hitbox, animation, or state-machine bugs. Wire a **dev-only Agentic Debug Bridge** using one consistent semantic contract across engines:
+- **Web (Three.js / Phaser / Pixi / Canvas):** `window.__GAME_DEBUG__` + local dev HTTP/WS endpoint (`127.0.0.1`, Vite dev-only).
+- **Godot 4.x:** dev autoload + `godot-theatre` / `Godot-MCP` (spatial/temporal scene queries + `SubViewport`).
+- **Unity:** `unity-mcp` / dev HTTP reflection bridge (`Camera.targetTexture` + PlayMode runner).
+- **Unreal Engine:** `Unreal_mcp` + `CheatManager` / console commands (`SceneCaptureComponent2D`, Functional Tests) + `debugmcp/mcp-debugger` when native C++/Rust breakpoints are needed.
+
+### Required Agentic Bridge Capabilities
+1. **Semantic World & Causal Event Feed (Not Flat Pixels Alone):**
+   - `queryWorld(radius?)` → compact JSON of active player + nearby entities (`id`, `pos`, `vel`, `bounds`, `state`, `animName`, `animFrame`, `hp`, `activeOverlaps[]`, `drawCalls`, `tris`).
+   - `getRecentEvents(seconds = 4)` → structured causal timeline (`[{ t, tick, type, actor, target?, data }]`, e.g., `t=12.40s player.attack → t=12.43s hitbox.on → t=12.44s overlap.miss(gap=0.12m)`) so the AI sees *why* something failed instead of guessing from a static PNG.
+2. **Deterministic Input, Camera & State Control:**
+   - `saveSnapshot()` / `loadSnapshot(id)` · `stepFrames(n)` · `injectInput(script)` (frame-accurate hold/press sequences, e.g., `[{ frame: 0, keys: ['W'], dur: 40 }, { frame: 41, keys: ['Space'], dur: 4 }]`) · `setDebugCamera(pos, target)` (frame the exact doorway/hitbox from side or top-down) · `teleport(id, pos)` · `spawn(type, pos)` · `setObjectState(id, state)` · `toggleLayer('hitboxes'|'navmesh'|'ai'|'audio'|'perf', on)`.
+3. **Self-Catching Runtime Watchdogs (Dev-Only Invariants):**
+   - Run lightweight per-tick checks adapted to the game: `NaN`/`Infinity` transform guard, fell-through-floor / out-of-bounds detector, stuck-entity detector (moving input >3 s with `<0.05m` displacement), state/animation deadlock detector, frame-hitch spike `>50 ms`, missing mesh/texture alert, and uncaught exception hook.
+   - The moment any watchdog trips during human play or bot tests, **auto-dump a Bug Repro Bundle** to `.studio/flagged/repro-<ts>.json` (clean frame + hitbox/debug frame + causal event timeline + 30 s input ring buffer + RNG seed + tick + console errors).
+
+### Mandatory 6-Step Closed-Loop Agentic Fix Cycle
+Whenever fixing a runtime, visual, physics, or gameplay bug (never patch blindly from stack traces alone!):
+1. **Reproduce:** load the recorded snapshot/seed (`.studio/flagged/repro-*.json`) or spin up an isolated deterministic micro-scenario via `injectInput` / Showcase Gym.
+2. **Observe Empirically:** pull `queryWorld()` + `getRecentEvents()` AND toggle the relevant visual debug layer (`hitboxes`/`navmesh`/`ai`) + capture multi-angle screenshots with `setDebugCamera()` so you *see* the bug directly.
+3. **Hypothesize & Probe:** state the exact root cause and add a temporary runtime assertion/probe (or invariant check) that confirms the cause on the failing tick.
+4. **Fix Root Cause:** patch the real underlying logic/asset/collider — never silence a watchdog or mask the symptom.
+5. **Verify Against the Exact Same Repro (Anti-"Exit 0 Blindspot"):** re-run the *same* Bug Repro trace, compare pre-fix vs post-fix first-divergence frame, confirm the invariant passes AND visually inspect the post-fix debug capture. *(If 2 attempts with the same hypothesis fail, stop patching and rethink the design/architecture.)*
+6. **Lock Regression & Strip Temp Probes:** convert the repro into a permanent automated regression check, remove temporary debug probes, and log the lesson to `~/.stream-game-studio/learned-playbook.md`.
+
+---
+
+## 4. 2-Tier Automated E2E Gate, 4-Bot Matrix & 6-Step Verification
+
+- **Tier 1 Fast Smoke (~15–30 s):** hot-reload/PIE + screenshot + error log + FPS + zero watchdog trips.
+- **Tier 2 Full E2E:** boot → menu → core loop/interactables → win/lose → Day/Night lighting/exposure/HUD screenshots → loudness → FPS.
 - **4-Bot Matrix & Fun Report** (`x.com/addyosmani/status/2132737146096353512`, `github.com/miandbits/playtest-lab`): seeded RNG + steppable headless clock across `Full Autopilot`, `Clumsy Human / Rookie` (200–350 ms, 1 main button — ≥40–60% win / sustained rallies), `Hold One Key / Lazy`, `Touch Nothing / AFK`.
   Fun Report tracks **Skill Gradient**, **Luck vs. Skill**, **Dominant Strategy**, **Tension Curve**. **Hard rule:** fixing agent must **NEVER** edit the test/check judging it. Capture real-engine clips for major visual/physics features.
-- **Fresh-Eyes QA, Personas & Fuzzing**: zero-history QA subagents run abuse cases (pause mid-hazard, hold one key, AFK, spam), reporting only repros (**max 3 rounds**; rethink if still failing).
-  AI Personas rate 10 s/60 s clarity + 3 confusing moments; fuzz state machines (`fast-check`/`Hypothesis`/scripted). Add a regression check for every live slip and log lessons to `~/.stream-game-studio/learned-playbook.md`.
-- **Inspect & Play Harness + AI Visual/Runtime Debug Bridge**: dev-only `window.__GAME_DEBUG__` (or engine MCP / `godot-theatre` / `debugmcp/mcp-debugger` for native C++/Rust breakpoints): expose `getState()`, `toggleHitboxes()`, `toggleNavmesh()`, `toggleAiOverlay()`, `stepFrames(n)`, `saveSnapshot()`, `loadSnapshot()`, `teleport()`, `spawn()`, draw calls, tris, and streaming queue. Let the AI enable visual debug layers, take screenshots to *see* hitbox/navmesh/AI bugs directly, fix, and re-verify! **Anti-"Exit 0 Blindspot":** compiling or exiting `0` never proves a fix—compare the recorded Bug Repro trace against the post-fix run (first-divergence check) and keep it as a permanent regression fixture.
-  Separate repeatable test scenes from real-input journey tests; run **90-frame percentile timing** (draw calls, tris, median/`p95`/max); keep permanent **doorway/threshold test** (`10 μm` either side, motion/grain off, both directions); and enforce an **Audio Clipping & Mute Gate** (peak `<= -1 dBFS`, `-14 LUFS` music/ambience, zero residual hum/SFX leakage when Master Mute is ON).
-- **A/B Divergence**: from one saved state, run **A** (intended) and **B** (miss/wrong turn + recovery); log first divergent frame; fail on soft-lock, missing miss signal, or unrecoverable state.
+- **Fresh-Eyes QA, Personas & Fuzzing:** zero-history QA subagents run abuse cases (pause mid-hazard, hold one key, AFK, spam), reporting only repros (**max 3 rounds**; rethink if still failing).
+  AI Personas rate 10 s/60 s clarity + 3 confusing moments; fuzz state machines (`fast-check`/`Hypothesis`/scripted).
+- **Performance, Doorway & Audio Gates:** separate repeatable test scenes from real-input journey tests; run **90-frame percentile timing** (draw calls, tris, median/`p95`/max); keep permanent **doorway/threshold test** (`10 μm` either side, motion/grain off, both directions); enforce an **Audio Clipping & Mute Gate** (peak `<= -1 dBFS`, `-14 LUFS` music/ambience, zero residual hum/SFX leakage when Master Mute is ON).
+- **A/B Divergence:** from one saved state, run **A** (intended) and **B** (miss/wrong turn + recovery); log first divergent frame; fail on soft-lock, missing miss signal, or unrecoverable state.
 
 | Step | 6-Step Verification Checklist |
 |---|---|
@@ -57,7 +117,7 @@ Auto-strip from release builds. Physical keys avoid collisions (`F1–F5`/`F7–
 | 5. Recording | Uncut take, decoded frames, verified audio-video sync |
 | 6. Recovery | Survives lost chat / restart via `.studio/last-session.json` |
 
-**No OBS popups / duplicate Editors**:
+**No OBS popups / duplicate Editors:**
 - Editor open → MCP: `unity-mcp` UTF + `Camera.targetTexture`, `Unreal_mcp` Functional Tests / `SceneCaptureComponent2D`, `Godot-MCP` + `SubViewport`.
 - Editor closed → off-screen: `UE5 -RenderOffScreen -unattended -nosound`, `Unity -batchmode` without `-nographics` + `RenderTexture`, `Godot SubViewport` minimized, Playwright `--headless --use-gl=angle --use-angle=d3d11 --ignore-gpu-blocklist`.
 - Verify 1–3 starter controls, `ESC` cursor release, and deliver a 3-line **Playtest Card** (controls + *"click inside the game"* + what's new).

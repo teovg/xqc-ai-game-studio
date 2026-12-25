@@ -97,7 +97,7 @@ Retry Windows NTFS atomic renames 3–5× (25–50 ms backoff) on `EPERM`/`EACCE
 | `.studio/setup-log.md` | AI Lead | PII-scrubbed technical install/tool log (gitignored) |
 | `.studio/previews/` | AI/pipeline | `vN`/`vN-1` `.glb`, `anim-meta.json`, `.mp4`/`.webm`, sheets, `.wav`/`.ogg`, `refs/`, `uploads/` |
 | `.studio/uploads/` | Studio | Gitignored custom robot face emotes / CEO image |
-| `.studio/flagged/` | `Shift+\`/Web | Full frame + region crop + 30 s CPU-only rolling JSON input/event buffer |
+| `.studio/flagged/` | `Shift+\`/Watchdogs | Precision selector payload (`entityId`, `subPartId`, `sourceFileHint`, `hierarchyPath[]`, `currentState`), clean + marked frames, pasted ref images, causal timeline & 30 s input buffer (`repro-<ts>.json`) |
 | `.studio/custom-tabs/<tool>/` | Audited | Allowlisted sandboxed custom tools |
 | `.studio/open-studio.cmd`, `.studio/play-game.cmd` | Setup | No-flash Windows launchers |
 
@@ -105,7 +105,7 @@ Global hub files under `~/.stream-game-studio/`: `projects.json`, `server.json`,
 
 **`review-queue.json` item schema**:
 - `{ itemId, targetId?, tab, note, attachments[], action: "note"|"revert"|"rollback"|"approve"|"request-change"|"build-step"|"apply-live-tweaks", createdAt }`
-- Optional payload fields: `selectedParts?: [{ meshName, zoneLabel, bounds3D }]`, `selectedUiElements?: [{ id, label, path, parentId?, boundsPx?, contrastRatio? }]`, `propagation?: "global_consistent"|"this_screen_only"`, `liveTweaks?: [{ scene, objectPath, actorName?, property, oldValue, newValue }]`.
+- Optional payload fields: `selectedParts?: [{ meshName, zoneLabel, bounds3D }]`, `selectedUiElements?: [{ id, label, path, parentId?, boundsPx?, contrastRatio? }]`, `inGameSelector?: { targetType, entityId, subPartId?, meshOrNodeName?, materialOrShaderId?, assetPath?, sourceFileHint?, hierarchyPath[], currentState?, sceneId, tick, seed }`, `propagation?: "global_consistent"|"this_screen_only"`, `liveTweaks?: [{ scene, objectPath, actorName?, property, oldValue, newValue }]`.
 
 **Queue dispatch — Zero-Copy-Paste `Send Queue to AI` (Universal across Claude Code, Codex, Cursor, Antigravity & OpenCode)**:
 1. **Universal #1 — Studio MCP Watch (`http://127.0.0.1:<port>/mcp`, configured in `.mcp.json` / `~/.claude.json` / `.codex/config.toml`):** `studio_wait_for_queue` / `studio_get_queue` / `studio_ack_queue` — zero shell, zero token burn while waiting; works identically in **Claude Code (Opus 5.6)**, **Codex**, **Cursor**, **Antigravity**, and **OpenCode**, delivering straight into the active chat!
