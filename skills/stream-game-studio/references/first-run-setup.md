@@ -8,13 +8,25 @@ Before any login, OAuth, API key, email/2FA, Windows File Picker, or private set
 Give a tiny plain-English click checklist only for manual steps.
 
 ## Contents
-- [§1 Codex Speed, Autonomy & Global Studio State](#1-codex-speed-autonomy--global-studio-state)
+- [§1 AI Host Setup (Claude Code, Codex, Cursor, OpenCode) & Global State](#1-ai-host-setup-claude-code-codex-cursor-opencode--global-state)
 - [§2 Voice Dictation & 3-Pedal State Machine](#2-free-global-voice-dictation--3-pedal-state-machine)
 - [§3 Hardware, VRAM, Bitrate & 2nd-PC Offload](#3-hardware-vram-stream-bitrate--second-pc-offload)
 - [§4 Multi-Model Strategy & Optional Bridges](#4-honest-multi-model-strategy--optional-bridges)
 
-## 1. Codex Speed, Autonomy & Global Studio State
+## 1. AI Host Setup (Claude Code, Codex, Cursor, OpenCode) & Global State
 
+Detect which coding AI host the streamer is running and configure ONLY that host cleanly (never touch unrelated non-game chats):
+
+### Option A — Claude Code (Opus 5.6 / Sonnet 5.6)
+1. Install the 8 skill files verbatim into `~/.claude/skills/stream-game-studio/` (or `<game>/.claude/skills/stream-game-studio/`).
+2. Create `<game>/CLAUDE.md` with `@AGENTS.md` on line 1 so Claude Code, Codex, Cursor, and OpenCode share one project map.
+3. Register project MCPs in `<game>/.mcp.json` (`open_studio`, `texelatlas`, `blueprintbin`, and active Engine MCP; `claude mcp add --transport http blueprintbin https://blueprintbin.com/api/mcp`).
+4. Add project-scoped deterministic **Hooks** in gitignored `<game>/.claude/settings.local.json`:
+   - `PreToolUse` guard blocking accidental writes to secrets/tokens or rebuilds while `.studio/play-active.lock` is fresh (`≤15 s`).
+   - `PostToolUse` lightweight JSON syntax validation on `.studio/*.json` writes.
+5. Keep `~/.stream-game-studio` writable via `additionalDirectories` in `.claude/settings.local.json` (never echo resolved user paths in chat).
+
+### Option B — Codex (and Universal `AGENTS.md` Hosts: Cursor / Antigravity / OpenCode)
 1. Check `codex --help`, live docs, and `~/.codex/config.toml` first; keep `[permissions]` separate from legacy `[sandbox_workspace_write]`.
 2. Back up `~/.codex/config.toml` to `~/.codex/config.toml.bak`; validate TOML syntax after edits and auto-rollback on error.
 3. Scope game overrides to gitignored `<game>/.codex/config.toml` (keeps non-game chats clean).
@@ -22,7 +34,7 @@ Give a tiny plain-English click checklist only for manual steps.
    Avoids Codex `#19281` silent untrusted fallback; verify no untrusted warning on startup.
 5. Add the resolved absolute `~/.stream-game-studio` path (forward slashes `/`, not `~` on Windows) to `writable_roots`.
    Never echo that path in chat.
-6. If restart is needed, stop and say: `"Restart Codex once and say 'Continue Studio setup'"`.
+6. If restart is needed, stop and say: `"Restart your AI app once and say 'Continue Studio setup'"`.
 
 ```toml
 # <game>/.codex/config.toml (probe exact schema first)
@@ -62,23 +74,24 @@ Ask in 1 neutral line before mentioning apps or installing voice dictation.
 
 - **Spokenly** (`https://spokenly.app`, `spokenly.app/docs`): `$0` free forever (Win/Mac/Linux), local offline **Whisper / Parakeet**, zero cloud lag.
   Share `https://spokenly.app` and state plainly: zero affiliation with Spokenly.
-- **Option A — Keyboard hotkey**: bind global push-to-talk in Spokenly for Codex + Studio; save it in **Help & Shortcuts**.
-- **Option B — 3-Pedal State Machine** (AutoHotkey v2 on Windows / Hammerspoon on macOS): fixes Codex-only pedals and unfocused Send failures.
+- **Option A — Keyboard hotkey**: bind global push-to-talk in Spokenly for your AI chat + Studio; save it in **Help & Shortcuts**.
+- **Option B — 3-Pedal State Machine** (AutoHotkey v2 on Windows / Hammerspoon on macOS): works with Claude Code, Codex, Cursor, T3 Code, and Studio without unfocused Send failures.
   - Set Spokenly to `Output mode = Copy to Clipboard` with `Quick Send` OFF (blocks stray `Ctrl+V`/`Enter` in games).
   - Bind pedals to `F13 / F14 / F15` (AHK-only) and Spokenly to `F16`, held by AHK after `≥200 ms`.
     Verify `SendInput` `VK_F16` works during the 60 s test.
-  - Skip Win32 `ControlFocus` and pixel clicks. Verify Codex's focus shortcut in *Codex Settings → Keyboard Shortcuts* (`Alt+L` / `Shift+Esc`).
+  - Skip Win32 `ControlFocus` and pixel clicks. Verify your AI host's focus shortcut (e.g., Codex `Alt+L` / `Shift+Esc`, terminal focus for Claude Code) during setup.
   - Guard clipboard writes with `isInternalWrite` / `DllCall("GetClipboardSequenceNumber")` delta so `OnClipboardChange` preserves `Ctrl+C` and `"Copy Queue"`.
   - State flags: `isPedal1Down` (blocks 33 ms HID repeat), `awaitingTranscript`, `pendingSend`, `clipRestorePending`, `voiceDraft`.
 
 ```ahk
 ; AutoHotkey v2 guards — plus hold-timeout watchdog
 OnExit (*) => SendInput("{F16 up}")
-FocusCodex(codexHwnd, key) {
-    WinActivate(codexHwnd)
-    if !WinWaitActive(codexHwnd, , 1)
+FocusAIChat(aiHwnd, key) {
+    WinActivate(aiHwnd)
+    if !WinWaitActive(aiHwnd, , 1)
         return false ; failed focus never types into game
-    Send(key)
+    if (key != "")
+        Send(key)
     return true
 }
 ```
@@ -86,17 +99,18 @@ FocusCodex(codexHwnd, key) {
 | Event | Window | Action |
 | :--- | :--- | :--- |
 | **P1 Hold `F13`** | Any | Ignore `<200 ms`. If `!clipRestorePending`, `savedClip := ClipboardAll()`. Hold `F16`. On `F13 up`, release `F16`, `awaitingTranscript = true` (`10–15 s` timeout). |
-| `OnClipboardChange(1)` | Studio / Codex | Disarm. Focus Codex or Studio, `Ctrl+V`, wait `~200 ms`, restore `savedClip` via cancellable `SetTimer`. If `pendingSend == true`, run P2 send. |
+| `OnClipboardChange(1)` | Studio / AI Chat | Disarm. Focus AI Chat or Studio, `Ctrl+V`, wait `~200 ms`, restore `savedClip` via cancellable `SetTimer`. If `pendingSend == true`, run P2 send. |
 | `OnClipboardChange(1)` | Game / Editor / Blender | Disarm. Keep focus; append to `voiceDraft`, restore `savedClip`. If `pendingSend == true`, run P2 send. |
 | **P2 Tap `F14`** | `awaitingTranscript == true` | Set `pendingSend = true`; on timeout clear without `Enter`. |
 | **P2 Tap `F14`** | Studio (`voiceDraft == ""`) | Send `Ctrl+Enter`. |
 | **P2 Tap `F14`** | Game Play (`voiceDraft != ""`) | Send `POST http://127.0.0.1:<port>/api/voice-note` (see note below). Clear `voiceDraft` only on `2xx` + soft `.wav` chime (skip `SoundBeep`). |
-| **P2 Tap `F14`** | Codex / non-Play Editor+Blender (`voiceDraft != ""`) | `FocusCodex` → paste `voiceDraft`, clear → `~200 ms` → `Enter` → restore `savedClip`. No blind `Enter` if empty. |
+| **P2 Tap `F14`** | AI Chat / non-Play Editor+Blender (`voiceDraft != ""`) | `FocusAIChat` → paste `voiceDraft`, clear → `~200 ms` → `Enter` → restore `savedClip`. No blind `Enter` if empty. |
 | **P3 Tap `F15`** | Recording / awaiting | `Escape`, release `F16`, clear flags. |
 | **P3 Tap `F15`** | `voiceDraft != ""` | Clear `voiceDraft` (keep game focus). |
-| **P3 Tap `F15`** | Otherwise | `FocusCodex` → `Ctrl+A` / `Cmd+A` → `Backspace`. |
+| **P3 Tap `F15`** | Otherwise | `FocusAIChat` → `Ctrl+A` / `Cmd+A` → `Backspace`. |
 
 - **Voice-note POST**: include `Host` + `X-Studio-Secret`, resolving `projectId` from the single fresh `.studio/play-active.lock` (`≤15 s` TTL); respect mute on the `.wav` chime.
+- **60% & ISO keyboards**: persist playtest key remaps in `.studio/playtest-prefs.json` so ANSI 60% (Wooting) and ISO (ES/UK/DE) layouts never clash.
 
 - **UIPI & test**: match Admin/UIAccess elevation for elevated games. Give a 3-line cheat sheet; test all 3 pedals inside the game in 60 seconds.
 
@@ -110,7 +124,7 @@ Measure real headroom while OBS + engine run (never guess caps): CPU, RAM, GPU/V
 | Workload | 2nd-PC Offload Targets |
 | :--- | :--- |
 | **Voice / audio AI** | Voice conversion (`ChatterboxVC`, `Seed-VC`, `Applio`), TTS (`Qwen3-TTS`, `Orpheus`, `Zonos`, `Voicebox`), Foley (`MMAudio`, `TangoFlux`) |
-| **3D / face / mocap** | `TRELLIS.2` (24 GB VRAM, Linux-WSL2), `Angelo` / `Baku` Cycles & contact sheets, `Google GNM` face fitting, `Kling 4.5` rig solvers |
+| **3D / face / mocap** | `TRELLIS.2` (24 GB VRAM, Linux-WSL2), `StableGen` (Blender+ComfyUI multi-view re-texturing), `AssetFurnace` (`image-to-3dlab`), `Angelo` / `Baku` Cycles & contact sheets, `Google GNM` (Head + Body), `SAM 3D Body`, `video2rig` (DINOv2 rig fitting) |
 | **Builds / tests** | Parallel subagent compiles, headless Playwright/E2E, shader/lightmap bakes |
 
 - **Windows RAM headroom guard**: alongside VRAM, check free Windows RAM before engine rebuilds or automation tests while a playtest is open (e.g., an active UE5 playtest holding ~12–14 GB). If `< 6 GB` remains, pause and ask in 1 plain line before closing the active playtest run.
@@ -130,17 +144,17 @@ Capabilities shift every few months. Share calmly when asked *why* another model
 
 | Game Job | Current Fit (Late 2026) | Why Not One-Model-Does-All |
 | :--- | :--- | :--- |
-| **Planning & brainstorming** | **Claude Fable 5.2** (or latest) | Player fantasy, core loops, tight milestones before code. |
-| **Gameplay logic & systems** | **Claude Opus 5.5** subagents | Mechanics, state machines, netcode, tools, regression tests. |
-| **3D, shaders & visual sprints** | **GPT-6.3 Astra** (`Persistent ∞`) | Blender/UE5 scripts, shaders, look-fix loops, long polish. |
-| **Second eyes & plain Q&A** | **Gemini 4 Neon** | Outside critic; drop a screenshot/build when stuck. |
-| **High-impact Studio visuals** | **Nano Banana 3** (built-in image gen fallback) | Cleaner Canvas boards, Game Bible hero art, target gameplay/HUD mockups, greybox repaints, and turnarounds than default chat image gen. Don't spend it on tiny loop/storyboard node icons — use game screenshots, item icons, 3D-to-2D renders, or clean Astra SVGs/images. |
-| **Motion & VFX video refs** | **Muse Video 2** (faster) / **Kling 4.5** / **Seedance 2.6** | Fast clips for VFX shaders and first/last-frame 3D animation pose extraction (existing subs). |
+| **Planning & brainstorming** | **Claude Fable 5.2** / **Claude Opus 5.6** | Player fantasy, core loops, spatial architecture, tight milestones before code. |
+| **Gameplay logic, 3D code & long horizons** | **Claude Opus 5.6** | Huge spatial reasoning & 3D/shader code jump, complex systems, netcode, tools, long autonomous runs. |
+| **3D look-dev & visual sprints** | **GPT-6.3 Astra** (`Persistent ∞`) | Blender/UE5 look-fix loops, iterative Target-Screenshot convergence, long visual polish. |
+| **Second eyes & plain Q&A** | **Gemini 4 Neon** | Outside visual critic & plain-English explainer; drop a screenshot/build when stuck. |
+| **High-impact Studio visuals** | **Nano Banana 3** (built-in image gen fallback) | Cleaner Canvas boards, Game Bible hero art, target gameplay/HUD mockups, greybox repaints, and turnarounds than default chat image gen. Don't spend it on tiny loop/storyboard node icons — use game screenshots, item icons, 3D-to-2D renders, or clean AI SVGs/images. |
+| **Motion & VFX video refs** | **Muse Video 2** (faster) / **Kling 4.5** / **Seedance 2.6** / **Veo** | Fast clips for VFX shaders and first/last-frame 3D animation pose extraction (`video2rig`). |
 
 - **Gameplay loop first**: prove the core loop in a small build before heavy visual polish.
 - **Honest tech fit**: **Three.js** is browser tech, not a native desktop engine (UE5/Unity/Godot).
 - **Auto-3D caveat**: treat raw one-click meshes (**Tripo**) as silhouette studies; rebuild moving hero parts modularly with real pivots (`references/tools-and-pipelines.md` §4).
-- **Image gen upgrade (optional, zero affiliation)**: if the streamer has a Google/Gemini key or sub, calmly suggest wiring **Nano Banana 3** (off-stream via `⚠️ STREAM WARNING`) for high-impact Studio visuals (Canvas, Game Bible hero embeds, repaints, HUD mockups — NOT tiny loop icons); otherwise use Codex's built-in image gen without blocking.
-- **Start simple**: stay in Codex; drop a screenshot into Gemini or Claude in a browser tab for a quick critique.
+- **Image gen upgrade (optional, zero affiliation)**: if the streamer has a Google/Gemini key or sub, calmly suggest wiring **Nano Banana 3** (off-stream via `⚠️ STREAM WARNING`) for high-impact Studio visuals (Canvas, Game Bible hero embeds, repaints, HUD mockups — NOT tiny loop icons); otherwise use your AI's built-in image gen without blocking.
+- **Start simple**: stay in your main AI (Claude Code / Codex / Cursor); drop a screenshot into another model tab for a quick critique when stuck.
 - **Optional bridges** (skip in onboarding; zero affiliation): if tab-juggling or 2nd-PC wiring gets annoying, try **Orca** (`github.com/stablyai/orca`, remote SSH workers + git worktrees)
   or **T3 Code** (Linked Environments).

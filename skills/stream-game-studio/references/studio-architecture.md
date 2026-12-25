@@ -12,10 +12,11 @@ Pointers: Studio tab UX, Canvas, Game Bible, Story & Gameplay Loop Builder, and 
 
 ### Global Install & Immutable Releases
 
-Install once into `~/.stream-game-studio/app/` by copying `studio-template/` from `github.com/teovg/xqc-ai-game-studio`. Keep each game repo lightweight (`.studio/` + `docs/game-bible/*.md`), register it in `~/.stream-game-studio/projects.json`, write `<game>/.codex/config.toml`, and set `trust_level = "trusted"`.
+Install once into `~/.stream-game-studio/app/` by copying `studio-template/` from `github.com/teovg/xqc-ai-game-studio`. Keep each game repo lightweight (`.studio/` + `docs/game-bible/*.md`), register it in `~/.stream-game-studio/projects.json`, and configure the active AI host (`.mcp.json` + `.claude/settings.local.json` + `CLAUDE.md` → `@AGENTS.md` for Claude Code, or `<game>/.codex/config.toml` + `trust_level = "trusted"` for Codex).
 
-- **Build & swap**: install `studio-template/package.json` once, build to `releases/<buildId>/`, pass headless Playwright QA, atomically swap `~/.stream-game-studio/current-release.json` (`{ current, previous }`, NTFS retry). Keep `vN-1` for `/assets/*`, prune `vN-2+`, serve `index.html` with `Cache-Control: no-store`.
-- **Zero-restart UI updates**: only `server.mjs` edits restart Hub; emit `{ releaseId }` over SSE `hello`/updates so open tabs prompt `"Studio updated — Reload"` preserving drafts.
+- **Build & swap**: install `studio-template/package.json` once, build to `releases/<buildId>/` (with `React.lazy` per-tab code splitting + Vite `manualChunks` and `<TabErrorBoundary>`), pass headless Playwright QA across all 9 tabs (Light + Dark), atomically swap `~/.stream-game-studio/current-release.json` (`{ current, previous }`, NTFS retry). Keep `vN-1` for `/assets/*`, prune `vN-2+`, serve `index.html` with `Cache-Control: no-store`.
+- **Zero-restart UI updates & `studioClient.ts`**: only `server.mjs` edits restart Hub; `studio-template/src/utils/studioClient.ts` probes `/api/health`, connects SSE `/api/events` (`hello`, `patch`, `queue-ack`, `crash`, `release-update`) with exponential backoff, displays `Reconnecting… drafts safe` / `"Studio updated — Reload"`, and falls back cleanly to demo mode when offline.
+- **Corrupt-JSON `.bak` recovery**: before overwriting any `.studio/*.json`, write `<file>.bak` first; if `JSON.parse` fails on startup, auto-restore from `.bak` cleanly instead of crashing.
 - **Fallback & tabs**: if `studio-template/` is unreachable offline, run a 2-stage build using MIT/Apache libs (`references/ui-and-game-hud-craft.md`) or vendored ESM without Node. In `studio-template/`, tabs are flat `src/tabs/<Name>Tab.tsx` modules styled via `src/index.css` semantic Light/Dark tokens (`.studio-dark`); use `src/tabs/<tab>/index.tsx` + `src/theme.css` only when scaffolding from scratch offline.
 - **Preserve shell**: keep TopBar order, Light/Dark WCAG AA tokens, `Model Parts` tree + silhouette outline, UI Smart Picker + `Layers` + `Tools`, inline chips, Version Dropdown, dockable Game Bible, Thariq Canvas (left dock, Quick-Add, `+` connectors), Entity Dossiers, bold-arrow visual Story & Gameplay Loop Builder, and H+V splitters.
   Fix context mismatches proactively; add `.studio/custom-tabs/<tool>/` only when needed.
@@ -75,25 +76,26 @@ Retry Windows NTFS atomic renames 3–5× (25–50 ms backoff) on `EPERM`/`EACCE
 
 | Path | Writer | Role / Key Fields |
 |---|---|---|
-| `.studio/manifest.json` | Codex | Scenes, assets, entity dossiers, animations, sounds, `canvasZones` |
+| `.studio/manifest.json` | AI Lead | Scenes, assets (`GameId = string`, `whereUsed[]`), entity dossiers, animations, sounds, `canvasZones` |
 | `.studio/review-queue.json` | Studio | `{ revision, projectId, items[] }` — flushed before `inbox-state.json` |
 | `.studio/inbox-state.json` | Studio | `{ revision }` bump signaling unread queue changes |
-| `.studio/queue-acks.json` | Codex | `lastSeenRevision`, `lastSeenCrashMtime`, `lastSeenFlaggedMtime`, per-`itemId` `in_progress \| done \| skipped` |
-| `.studio/tasks.json` | Codex/bridge | Live Kanban tasks, subagent steps, timers, Before/After proof |
-| `.studio/canvas.json` | Studio+Codex | `{ boards: [{ id, name, nodes[], edges[], strokes[], camera? }] }`; merge by `boardId`/`nodeId` (`POST /api/canvas/patch` or atomic read-merge-write) preserving user `human_prompt`, `selectedByBoss`, `crossedOut`, `strokes`, and `camera` while Astra adds `.studio/previews/canvas/` media, `ai_note`, `Risk:`, `animatedSprite`, `Done:` cards & `edges` |
-| `.studio/ui-screens.json` | Codex | Real HUD/menu captures, style variants & semantic `data-ui-id`/`label`/`widget` tree for Game UI |
-| `.studio/story-rules.json` | Studio+Codex | `{ nodes: [{ id, kind, scene, tone, title, subtitle, summary, details[], media?: [{ id, name, src, kind }], bibleDocSlug?, bibleSectionId?, bibleSectionTitle?, bibleExcerpt?, image?, iconKey?, x, y }], edges[], arrowWeight?: "normal"\|"bold"\|"huge", edgeRouting?: "orthogonal"\|"straight"\|"curved", zoom?, rules[], loopFeedback? }` — merge by `nodeId` (preserving user drags/visuals/details/media/edges) with live **two-way sync** to matching `docs/game-bible/*.md` sections via `server.mjs` + SSE |
-| `.studio/animations.json` | Codex+Studio | Character clips (`.glb` + `anim-meta.json` + `.mp4`) & `Body` / `Face (GNM)` / `Video → 3D` takes |
+| `.studio/queue-acks.json` | AI Lead | `lastSeenRevision`, `lastSeenCrashMtime`, `lastSeenFlaggedMtime`, per-`itemId` `in_progress \| done \| skipped` |
+| `.studio/tasks.json` | AI/bridge | Live Kanban tasks, subagent steps, timers, `Pass 1/2/3` Before/After proof, `waitingOn[]` relations |
+| `.studio/canvas.json` | Studio+AI | `{ boards: [{ id, name, nodes[], edges[], groups[], strokes[], camera? }] }` (nodes support `locked`, `zIndex`, `stamps[]`, `palette[]`); merge by `boardId`/`nodeId` (`POST /api/canvas/patch` or atomic read-merge-write) preserving user `human_prompt`, `selectedByBoss`, `crossedOut`, `strokes`, and `camera` while AI adds `.studio/previews/canvas/` media, `ai_note`, `Risk:`, `animatedSprite`, `Done:` cards & `edges` |
+| `.studio/ui-screens.json` | AI Lead | Real HUD/menu captures, style variants & semantic `data-ui-id`/`label`/`widget` tree for Game UI |
+| `.studio/story-rules.json` | Studio+AI | `{ boards: [{ id, parentBoardId?, title, nodes: [{ id, kind, scene, tone, title, subtitle, summary, details[], media?: [{ id, name, src, kind }], entityRefs?: [{ id, kind, label, previewUrl?, audioPath? }], prodStatus?: "idea"\|"building"\|"in_game", childBoardId?, locked?, resourceDeltas?, bibleDocSlug?, bibleSectionId?, bibleSectionTitle?, bibleExcerpt?, image?, iconKey?, x, y }], edges: [{ id, from, to, label?, tone?, style? }], groups?: [{ id, title, x, y, w, h, tone?, collapsed? }] }], arrowWeight?: "normal"\|"bold"\|"huge", edgeRouting?: "orthogonal"\|"straight"\|"curved", zoom?, rules[], loopFeedback? }` — merge by `nodeId` (preserving user drags/visuals/details/media/edges/locks) with live **two-way sync** to matching `docs/game-bible/*.md` sections via `server.mjs` + SSE |
+| `.studio/animations.json` | AI+Studio | Character clips (`.glb` + `anim-meta.json` incl. `events: [{ frame, kind, label, soundId? }]` + `.mp4`) & `Body` / `Face & Body (GNM)` / `Video → 3D (video2rig)` takes |
 | `.studio/live-tweaks.json` | `\` tuner | `{ updatedAt, projectId, scene, tweaks: [{ id, scene, objectPath, actorName?, category, property, label, oldValue, newValue }] }` |
-| `.studio/last-session.json` | Codex | `{ lastVerifiedAction, knownDefect, nextSingleChange }` |
+| `.studio/playtest-prefs.json` | `\` tuner | `{ menuKeyCode, inspectKeyCode, hidePillInCaptures }` (ISO/60% keyboard remap persistence) |
+| `.studio/last-session.json` | AI Lead | `{ lastVerifiedAction, knownDefect, nextSingleChange }` |
 | `.studio/play-active.lock` | `play-wrapper`/Web | `{ mode: "standalone"\|"editor_pie"\|"web", pid?, startedAt, heartbeatAt }`; 3–5 s refresh, 12–15 s TTL |
 | `.studio/play-lock-override.json` | Studio | `"Smooth Play"` pause flag for heavy local GPU jobs |
 | `.studio/last-crash.log` | `play-wrapper` | PII-scrubbed crash summary |
-| `.studio/project-id` | Setup/Codex | Anti-mixup ID matched against pasted queue `projectId` |
-| `.studio/codex-heartbeat.json` | Lead agent | Active chat freshness per game (don't mutate `projects.json` per turn) |
-| `.studio/art-standard.md` | Codex | Upgrade-pass visual coherence standard (`references/studio-views.md §2`) |
-| `.studio/setup-log.md` | Codex | PII-scrubbed technical install/tool log (gitignored) |
-| `.studio/previews/` | Codex/pipeline | `vN`/`vN-1` `.glb`, `anim-meta.json`, `.mp4`/`.webm`, sheets, `.wav`/`.ogg`, `refs/`, `uploads/` |
+| `.studio/project-id` | Setup/AI | Anti-mixup ID matched against pasted queue `projectId` |
+| `.studio/ai-heartbeat.json` | Lead agent | Active chat freshness + detected host (`assistantName`, e.g. `Claude`, `Codex`, `Cursor`) per game (mirror `codex-heartbeat.json` on Codex) |
+| `.studio/art-standard.md` | AI Lead | Upgrade-pass visual coherence standard + locked hex palette (`references/studio-views.md §2`) |
+| `.studio/setup-log.md` | AI Lead | PII-scrubbed technical install/tool log (gitignored) |
+| `.studio/previews/` | AI/pipeline | `vN`/`vN-1` `.glb`, `anim-meta.json`, `.mp4`/`.webm`, sheets, `.wav`/`.ogg`, `refs/`, `uploads/` |
 | `.studio/uploads/` | Studio | Gitignored custom robot face emotes / CEO image |
 | `.studio/flagged/` | `Shift+\`/Web | Full frame + region crop + 30 s CPU-only rolling JSON input/event buffer |
 | `.studio/custom-tabs/<tool>/` | Audited | Allowlisted sandboxed custom tools |
@@ -102,15 +104,16 @@ Retry Windows NTFS atomic renames 3–5× (25–50 ms backoff) on `EPERM`/`EACCE
 Global hub files under `~/.stream-game-studio/`: `projects.json`, `server.json`, `auth.secret`, `hub.log`, `current-release.json`, `learned-playbook.md`, `app/play-wrapper.mjs`.
 
 **`review-queue.json` item schema**:
-- `{ itemId, targetId?, tab, note, attachments[], action: "note"|"revert"|"rollback"|"apply-live-tweaks", createdAt }`
-- Optional payload fields: `selectedParts?: [{ meshName, zoneLabel, bounds3D }]`, `selectedUiElements?: [{ id, label, path, parentId?, boundsPx?, wcagGrade?, contrastRatio? }]`, `propagation?: "global_consistent"|"this_screen_only"`, `liveTweaks?: [{ scene, objectPath, actorName?, property, oldValue, newValue }]`.
+- `{ itemId, targetId?, tab, note, attachments[], action: "note"|"revert"|"rollback"|"approve"|"request-change"|"build-step"|"apply-live-tweaks", createdAt }`
+- Optional payload fields: `selectedParts?: [{ meshName, zoneLabel, bounds3D }]`, `selectedUiElements?: [{ id, label, path, parentId?, boundsPx?, contrastRatio? }]`, `propagation?: "global_consistent"|"this_screen_only"`, `liveTweaks?: [{ scene, objectPath, actorName?, property, oldValue, newValue }]`.
 
-**Queue dispatch — Zero-Copy-Paste `Send Queue to Codex` (Astra chooses & verifies the best live transport on the user's PC, upgrading freely when newer Codex native push/channel features exist)**:
-1. **Studio MCP Watch (`http://127.0.0.1:<port>/mcp`, Agentation pattern + `mcp_optional_startup_grace_ms = 5000`):** `studio_wait_for_queue` / `studio_get_queue` / `studio_ack_queue` — zero shell, zero token burn while waiting; delivers directly into the **same active Codex chat** during review / Persistent `∞` sessions.
-2. **Native Codex Desktop IPC (`\\.\pipe\codex-ipc` on Windows / `/tmp/codex-ipc/*.sock` on macOS/Linux → `codex app-server` JSON-RPC `turn/start` & `turn/steer`):** probe on setup; if handshake succeeds for the active thread, inject directly even when idle.
-3. **Typed Direct `codex exec resume <threadId>` (or `@openai/codex-sdk`):** enabled automatically when `codex --version` succeeds (`shell: false`, strictly reads `.studio/review-queue.json`), streaming progress live to `.studio/tasks.json` + Pixel Floor even when chat is idle *(Desktop sidebar `session_index.jsonl` may lag visually until reopened; Studio Kanban & game stay live)*.
-4. **`codex://` deep link + secondary `Copy` fallback:** `codex://threads/<id>?prompt=Process%20my%20Studio%20queue` (1 Enter, zero clipboard) plus compact `Copy` button putting invisible `[STUDIO_QUEUE projectId=<id> name="<name>" rev=<N>]` on clipboard for manual pasting into another chat/model.
-- **Cross-game guard:** fresher `codex-heartbeat.json` elsewhere shows `"Heads up: switch your Codex chat to [Game B] before sending"`; mismatch against `.studio/project-id` warns and keeps items pending.
+**Queue dispatch — Zero-Copy-Paste `Send Queue to AI` (Universal across Claude Code, Codex, Cursor, Antigravity & OpenCode)**:
+1. **Universal #1 — Studio MCP Watch (`http://127.0.0.1:<port>/mcp`, configured in `.mcp.json` / `~/.claude.json` / `.codex/config.toml`):** `studio_wait_for_queue` / `studio_get_queue` / `studio_ack_queue` — zero shell, zero token burn while waiting; works identically in **Claude Code (Opus 5.6)**, **Codex**, **Cursor**, **Antigravity**, and **OpenCode**, delivering straight into the active chat!
+2. **Host-Native CLI Dispatch (when chat is idle):**
+   - **Claude Code:** `claude --resume <sessionId> -p ...` (fixed binary, `shell: false`, strictly reads `.studio/review-queue.json`).
+   - **Codex:** probe native Desktop IPC (`\\.\pipe\codex-ipc` / `/tmp/codex-ipc/*.sock` → JSON-RPC `turn/start` & `turn/steer`) or typed `codex exec resume <threadId>` (`shell: false`).
+3. **Universal Fallback (`Copy` + Export `.md`):** compact `Copy` button puts `[STUDIO_QUEUE projectId=<id> name="<name>" rev=<N>]` on clipboard for pasting into any chat/model.
+- **Cross-game guard:** fresher `ai-heartbeat.json` elsewhere shows `"Heads up: switch your AI chat to [Game B] before sending"`; mismatch against `.studio/project-id` warns and keeps items pending.
 
 ### Canonical `manifest.json` Example
 

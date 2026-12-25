@@ -26,6 +26,7 @@ For Studio tab layouts and controls (Kanban, Canvas, Bible, Sounds, Story & Loop
 - **Evidence:** separate *read*, *applied*, *visually verified*; compiling ≠ visual verification.
 
 ### §1 Libraries & Catalog
+**Extend `studio-template/`'s lightweight 4-dep primitives first** (`react`, `react-dom`, `three`, `lucide-react` + built-in `<StudioContextMenu>`, `useStudioHistory`, `useGlobalPaste`, `useReviewTriage`, `<ScrubNumberInput>`, `<FloatingRefPin>`, `<TabErrorBoundary>`, `audioWaveform.ts`, `colorPalette.ts`, `studioClient.ts`). Only add heavier MIT/Apache/BSD libraries below when a custom game tool genuinely needs them!
 Run `extract-taste` on best-in-class products: pull **4–12 role-named `:root` tokens + 3–6 numeric rules**
 (weights, tracking, timing, ratios like `sidebar ≈ 280px`)—no vague adjectives. Bundle `MIT/Apache/BSD` libs locally (no runtime CDN; search for newer picks).
 
@@ -173,9 +174,9 @@ Keep game UI distinct from Studio dashboard chrome:
    - Cap first slice to **2–3 essential indicators** (HP, objective/timer, short inventory)—skip text panels and modal tutorial walls.
    - Render 3D item/weapon icons from real models onto a contact sheet with a **`128 px` actual-size strip** along the bottom.
    - Pair color with silhouette + icon + sound; subtitle contrast scrims; input remapping; steady cues when shake/motion is reduced.
-3. **Stream readability & UI Previewer export:**
-   - Crisp at Twitch 1080p/720p, `tabular-nums` for HP/ammo/scores/timers, 3D interactable rim/outline + near-cursor tooltip, controller + mouse nav, restrained motion, no engine-default gray widgets.
+3. **Multi-aspect readability & UI Previewer export** *(no OBS overlays)*:
+   - Verify crisp readability across `16:9` (Desktop), `21:9` (Ultrawide), `16:10` (Steam Deck / Laptop) + **TV 5% Safe Area** + **`Long Labels` stress test**, `tabular-nums` for HP/ammo/scores/timers, 3D interactable rim/outline + near-cursor tooltip, controller + mouse nav, restrained motion, no engine-default gray widgets.
    - Export every screen (`Title`, `HUD`, `Inventory`, `Dialogue/Notepad`, `Shop`, `Pause`, `Victory/Defeat`) + gameplay backdrops
      with **`data-ui-id` / `data-ui-label` / `data-ui-widget`** hierarchy to the **Game UI & HUD Previewer**
-     (`Layers`, `↑ Parent / ↓ Child`, inline chat chips, `Box-Model + WCAG`, `X-Ray`, `All matching`). See `references/studio-views.md §1`.
+     (`Layers`, `↑ Parent / ↓ Child`, inline chat chips, plain-English `Size & Readability`, `2×2 State Matrix`, `X-Ray`, `All matching`). See `references/studio-views.md §1`.
 4. **Review gate:** run `§7` on every HUD, menu, and Playtest Menu screenshot before showing the streamer.
