@@ -21,6 +21,8 @@ export interface InteractiveGlbStageProps {
   clayOverride?: boolean;
   hideHud?: boolean;
   darkMode?: boolean;
+  /** Pause the render loop while off-screen, in a background tab, or hidden behind a modal. */
+  paused?: boolean;
 }
 
 export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
@@ -38,6 +40,7 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
   clayOverride = false,
   hideHud = false,
   darkMode = false,
+  paused = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,6 +56,9 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);
   const motionGroupRef = useRef<THREE.Group | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const loopControlRef = useRef<{ pause: () => void; resume: () => void } | null>(null);
   const origMatsRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(new Map());
   const clayMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const baseRotYRef = useRef<number>(Math.PI * 0.12);
@@ -152,13 +158,22 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
   resetCameraRef.current = resetCamera;
 
   useEffect(() => {
+    loopControlRef.current?.[paused ? 'pause' : 'resume']();
+  }, [paused]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const isShiftR =
+        e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r';
+      const isHome = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Home';
+      if (!isShiftR && !isHome) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return;
       const t = e.target as HTMLElement | null;
       if (t) {
         const tag = t.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
       }
+      if (isHome) e.preventDefault();
       resetCameraRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -235,9 +250,24 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      if (cancelled) return;
+      setError('3D graphics paused by browser — click Retry to restore.');
+    };
+    const handleContextRestored = () => {
+      if (cancelled) return;
+      setError(null);
+      setRetryNonce((n) => n + 1);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envScene = new RoomEnvironment();
+    const envMap = pmrem.fromScene(envScene, 0.04).texture;
+    envScene.dispose();
     scene.environment = envMap;
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.05);
@@ -383,8 +413,18 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
       }
     );
 
+    const shouldHoldLoop = () => document.hidden || pausedRef.current;
+
+    const pauseLoop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
     const animate = () => {
-      if (cancelled) return;
+      rafId = 0;
+      if (cancelled || shouldHoldLoop()) return;
       rafId = requestAnimationFrame(animate);
 
       // Smoothly transition camera preset if active
@@ -459,7 +499,19 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
       controls.update();
       renderer.render(scene, camera);
     };
-    animate();
+
+    const resumeLoop = () => {
+      if (cancelled || rafId !== 0 || shouldHoldLoop()) return;
+      animate();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) pauseLoop();
+      else resumeLoop();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    loopControlRef.current = { pause: pauseLoop, resume: resumeLoop };
+    resumeLoop();
 
     const resizeObs = new ResizeObserver(() => {
       if (!container || cancelled) return;
@@ -473,7 +525,10 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      loopControlRef.current = null;
       cancelAnimationFrame(rafId);
+      rafId = 0;
       resizeObs.disconnect();
       controls.dispose();
       controlsRef.current = null;
@@ -499,7 +554,10 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
       }
       envMap.dispose();
       pmrem.dispose();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       renderer.dispose();
+      renderer.forceContextLoss();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [glbPath, retryNonce]);
@@ -540,8 +598,8 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
             <button
               type="button"
               onClick={resetCamera}
-              title="Reset view (R)"
-              aria-label="Reset view (R)"
+              title="Reset view (Shift+R or Home)"
+              aria-label="Reset view (Shift+R or Home)"
               className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
                 darkMode
                   ? 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-white'
@@ -549,7 +607,7 @@ export const InteractiveGlbStage: React.FC<InteractiveGlbStageProps> = ({
               }`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset view (R)</span>
+              <span>Reset view (Shift+R or Home)</span>
             </button>
             <button
               type="button"

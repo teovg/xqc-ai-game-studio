@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Plus,
   RotateCcw,
@@ -11,6 +11,33 @@ import {
 import type { InlinePromptSegment } from '../types/studio';
 import { InlineMediaPrompt } from './InlineMediaPrompt';
 import { openMediaLightbox } from './MediaLightbox';
+
+const PROMPT_HISTORY_KEY = 'studio:prompt-history';
+const MAX_PROMPT_HISTORY = 5;
+
+function loadPromptHistory(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(PROMPT_HISTORY_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.replace(/\s+/g, ' ').trim())
+        .slice(0, MAX_PROMPT_HISTORY);
+    }
+  } catch {
+    // Storage can be unavailable in private or sandboxed windows.
+  }
+  return [];
+}
+
+function savePromptHistory(items: string[]): void {
+  try {
+    window.sessionStorage.setItem(PROMPT_HISTORY_KEY, JSON.stringify(items));
+  } catch {
+    // Storage can be unavailable in private or sandboxed windows.
+  }
+}
 
 export interface AttachedMedia {
   name: string;
@@ -37,6 +64,7 @@ interface FloatingPromptBoxProps {
   darkMode?: boolean;
   justQueuedMsg?: string | null;
   onSubmit?: () => void;
+  assistantName?: string;
 }
 
 export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
@@ -59,9 +87,91 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
   darkMode = false,
   justQueuedMsg,
   onSubmit,
+  assistantName,
 }) => {
+  const aiLabel = assistantName?.trim() || 'AI';
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const historyRef = useRef<string[]>([]);
+  const [historyCount, setHistoryCount] = useState<number>(() => {
+    const stored = loadPromptHistory();
+    historyRef.current = stored;
+    return stored.length;
+  });
+  const historyCursorRef = useRef(-1);
+  const skipAutoRecordRef = useRef(false);
+  const prevNoteRef = useRef('');
+
+  const recordNote = useCallback((text: string) => {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    const stored = loadPromptHistory();
+    const base = stored.length > 0 ? stored : historyRef.current;
+    if (base[0] === cleaned) {
+      historyRef.current = base;
+      setHistoryCount(base.length);
+      return;
+    }
+    const next = [cleaned, ...base.filter((item) => item !== cleaned)].slice(0, MAX_PROMPT_HISTORY);
+    historyRef.current = next;
+    savePromptHistory(next);
+    setHistoryCount(next.length);
+  }, []);
+
+  const recallHistory = useCallback(
+    (step: -1 | 1): boolean => {
+      const stored = loadPromptHistory();
+      const history = stored.length > 0 ? stored : historyRef.current;
+      historyRef.current = history;
+      if (history.length === 0) return false;
+      setHistoryCount(history.length);
+      const nextCursor =
+        step === -1 ? historyCursorRef.current + 1 : historyCursorRef.current - 1;
+      skipAutoRecordRef.current = true;
+      if (nextCursor < 0) {
+        historyCursorRef.current = -1;
+        onChangeNoteText('');
+        return true;
+      }
+      const clamped = Math.min(history.length - 1, nextCursor);
+      historyCursorRef.current = clamped;
+      const draft = history[clamped];
+      onChangeNoteText(draft);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          const end = el.value.length;
+          try {
+            el.setSelectionRange(end, end);
+          } catch {
+            // Some input types do not support selection ranges.
+          }
+        }
+      });
+      return true;
+    },
+    [onChangeNoteText]
+  );
+
+  useEffect(() => {
+    const current = noteText.replace(/\s+/g, ' ').trim();
+    const prev = prevNoteRef.current;
+    if (prev && !current && !skipAutoRecordRef.current) {
+      recordNote(prev);
+    }
+    if (!current) historyCursorRef.current = -1;
+    skipAutoRecordRef.current = false;
+    prevNoteRef.current = current;
+  }, [noteText, recordNote]);
+
+  const handleClearNote = () => {
+    skipAutoRecordRef.current = true;
+    historyCursorRef.current = -1;
+    onChangeNoteText('');
+    textareaRef.current?.focus();
+  };
 
   useEffect(() => {
     if (selectedLabels.length === 0) return;
@@ -209,6 +319,7 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
               onDropFiles={handleDropIntoInline}
               minHeightClass="min-h-[116px]"
               onSubmit={onSubmit}
+              assistantName={aiLabel}
             />
           ) : (
             <div
@@ -233,8 +344,11 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
               }`}
             >
               <textarea
+                ref={textareaRef}
                 value={noteText}
                 onChange={(e) => {
+                  historyCursorRef.current = -1;
+                  skipAutoRecordRef.current = true;
                   onChangeNoteText(e.target.value);
                   const el = e.currentTarget;
                   if (el.scrollHeight > el.clientHeight) {
@@ -246,9 +360,22 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                     e.preventDefault();
                     if (hasContent) {
+                      if (noteText.trim().length > 0) {
+                        recordNote(noteText);
+                        skipAutoRecordRef.current = true;
+                      }
                       if (onSubmit) onSubmit();
                       else onAddToQueue();
                     }
+                    return;
+                  }
+                  if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+                  if (e.key === 'ArrowUp') {
+                    if (!noteText.trim() || historyCursorRef.current >= 0) {
+                      if (recallHistory(-1)) e.preventDefault();
+                    }
+                  } else if (e.key === 'ArrowDown' && historyCursorRef.current >= 0) {
+                    if (recallHistory(1)) e.preventDefault();
                   }
                 }}
                 onPaste={(e) => {
@@ -345,18 +472,46 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
                   <span>Drop files here</span>
                   <span aria-hidden="true">·</span>
                   <span>Ctrl+Enter to add</span>
+                  {historyCount > 0 && !noteText.trim() && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        title={`Press Up arrow in an empty note to recall a recent direction for ${aiLabel}`}
+                        className="inline-flex items-center gap-0.5"
+                      >
+                        <span aria-hidden="true">↑</span>
+                        <span>History</span>
+                      </span>
+                    </>
+                  )}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`font-medium cursor-pointer ${
-                    darkMode
-                      ? 'text-slate-200 hover:text-white'
-                      : 'text-[#4b5563] hover:text-[#111827]'
-                  }`}
-                >
-                  Browse
-                </button>
+                <span className="inline-flex items-center gap-2">
+                  {noteText.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearNote}
+                      title={`Clear this draft for ${aiLabel}`}
+                      className={`px-1.5 py-0.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                        darkMode
+                          ? 'border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white hover:border-slate-500'
+                          : 'border-[#e5e7eb] bg-white text-[#4b5563] hover:text-[#111827] hover:border-[#9ca3af]'
+                      }`}
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`font-medium cursor-pointer ${
+                      darkMode
+                        ? 'text-slate-200 hover:text-white'
+                        : 'text-[#4b5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    Browse
+                  </button>
+                </span>
               </div>
               <input
                 ref={fileInputRef}
@@ -390,7 +545,13 @@ export const FloatingPromptBox: React.FC<FloatingPromptBoxProps> = ({
         <div className="flex items-center gap-2 pt-0.5">
           <button
             type="button"
-            onClick={onAddToQueue}
+            onClick={() => {
+              if (!usingInlineMode && noteText.trim().length > 0) {
+                recordNote(noteText);
+                skipAutoRecordRef.current = true;
+              }
+              onAddToQueue();
+            }}
             disabled={!hasContent}
             className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg disabled:opacity-45 text-[12px] font-medium shadow-2xs transition-colors cursor-pointer whitespace-nowrap ${
               darkMode

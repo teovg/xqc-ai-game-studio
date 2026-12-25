@@ -8,6 +8,8 @@ interface HorizontalResizeHandleProps {
   minWidth: number;
   maxWidth: number;
   onResize: (nextWidth: number) => void;
+  /** Optional default width restored on double-click. */
+  defaultSize?: number;
   darkMode?: boolean;
   ariaLabel?: string;
 }
@@ -22,6 +24,8 @@ interface VerticalResizeHandleProps {
   /** Optional multiplier converting screen px delta into value units (e.g. `() => 100 / containerHeight` for percentages). */
   scalePxToValue?: () => number;
   onResize: (nextHeight: number) => void;
+  /** Optional default height restored on double-click. */
+  defaultSize?: number;
   darkMode?: boolean;
   ariaLabel?: string;
 }
@@ -42,7 +46,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
   }, []);
 
   if (props.orientation === 'vertical') {
-    const { edge, height, minHeight, maxHeight, scalePxToValue, onResize } = props;
+    const { edge, height, minHeight, maxHeight, scalePxToValue, onResize, defaultSize } = props;
 
     const handleMouseDown = (e: React.MouseEvent) => {
       e.preventDefault();
@@ -97,8 +101,15 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
         aria-valuemin={minHeight}
         aria-valuemax={maxHeight}
         onMouseDown={handleMouseDown}
+        onDoubleClick={() => {
+          if (defaultSize !== undefined) onResize(defaultSize);
+        }}
         onKeyDown={handleKeyDown}
-        title="Drag up or down to resize panels"
+        title={
+          defaultSize !== undefined
+            ? 'Drag up or down to resize panels · Double-click to reset'
+            : 'Drag up or down to resize panels'
+        }
         className={`h-[8px] w-full shrink-0 cursor-row-resize relative group flex items-center justify-center transition-colors select-none z-20 ${
           dragging
             ? darkMode
@@ -135,7 +146,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
     );
   }
 
-  const { side, width, minWidth, maxWidth, onResize } = props;
+  const { side, width, minWidth, maxWidth, onResize, defaultSize } = props;
 
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -188,8 +199,15 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
       aria-valuemin={minWidth}
       aria-valuemax={maxWidth}
       onMouseDown={handleMouseDown}
+      onDoubleClick={() => {
+        if (defaultSize !== undefined) onResize(defaultSize);
+      }}
       onKeyDown={handleKeyDown}
-      title="Drag left or right to resize panel"
+      title={
+        defaultSize !== undefined
+          ? 'Drag left or right to resize panel · Double-click to reset'
+          : 'Drag left or right to resize panel'
+      }
       className={`w-[7px] shrink-0 cursor-col-resize relative group flex items-center justify-center transition-colors select-none z-20 ${
         dragging
           ? darkMode

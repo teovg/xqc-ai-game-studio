@@ -10,6 +10,8 @@ import {
   Copy,
   Pin,
   Check,
+  Layers,
+  Palette,
 } from 'lucide-react';
 
 export interface MediaLightboxItem {
@@ -53,13 +55,82 @@ async function blobToPng(blob: Blob): Promise<Blob> {
   });
 }
 
+async function samplePalette(src: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const size = 48;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return resolve([]);
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const side = Math.max(1, Math.min(w, h));
+        ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
+        const px = ctx.getImageData(0, 0, size, size).data;
+        const bins = new Map<number, [number, number, number, number]>();
+        for (let i = 0; i < px.length; i += 4) {
+          if (px[i + 3] < 160) continue;
+          const r = px[i];
+          const g = px[i + 1];
+          const b = px[i + 2];
+          const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+          const bin = bins.get(key);
+          if (bin) {
+            bin[0] += r;
+            bin[1] += g;
+            bin[2] += b;
+            bin[3] += 1;
+          } else {
+            bins.set(key, [r, g, b, 1]);
+          }
+        }
+        const ranked = [...bins.values()].sort((a, b) => b[3] - a[3]);
+        const picked: [number, number, number][] = [];
+        for (let minDist = 46; minDist >= 0 && picked.length < 6; minDist -= 12) {
+          for (const [sr, sg, sb, n] of ranked) {
+            if (picked.length >= 6) break;
+            const r = Math.round(sr / n);
+            const g = Math.round(sg / n);
+            const b = Math.round(sb / n);
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (minDist === 46 && (luma > 246 || luma < 9)) continue;
+            if (picked.some(([pr, pg, pb]) => Math.hypot(pr - r, pg - g, pb - b) < minDist)) {
+              continue;
+            }
+            picked.push([r, g, b]);
+          }
+        }
+        const toHex = (n: number) => n.toString(16).padStart(2, '0').toUpperCase();
+        resolve(picked.map(([r, g, b]) => `#${toHex(r)}${toHex(g)}${toHex(b)}`));
+      } catch {
+        resolve([]);
+      }
+    };
+    img.onerror = () => resolve([]);
+    img.src = src;
+  });
+}
+
 export const MediaLightbox: React.FC = () => {
   const [payload, setPayload] = useState<MediaLightboxPayload | null>(null);
   const [index, setIndex] = useState(0);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [flash, setFlash] = useState<string | null>(null);
-  const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
+  const [palette, setPalette] = useState<string[] | null>(null);
+  const [samplingColors, setSamplingColors] = useState(false);
+  const dragRef = useRef<{
+    sx: number;
+    sy: number;
+    px: number;
+    py: number;
+    button: number;
+  } | null>(null);
   const flashTimer = useRef<number | null>(null);
 
   const items: MediaLightboxItem[] = payload
@@ -98,6 +169,7 @@ export const MediaLightbox: React.FC = () => {
         setScale(1);
         setPan({ x: 0, y: 0 });
         setFlash(null);
+        setPalette(null);
       }
     };
     window.addEventListener(LIGHTBOX_EVENT, onOpen);
@@ -110,6 +182,7 @@ export const MediaLightbox: React.FC = () => {
       setIndex((i) => (i + delta + items.length) % items.length);
       setScale(1);
       setPan({ x: 0, y: 0 });
+      setPalette(null);
     },
     [items.length]
   );
@@ -176,6 +249,37 @@ export const MediaLightbox: React.FC = () => {
     showFlash('Pinned');
   };
 
+  const handlePinFloatingRef = () => {
+    if (!src) return;
+    window.dispatchEvent(
+      new CustomEvent<{ src: string; title: string }>('studio:pin-floating-ref', {
+        detail: { src, title: active.title },
+      })
+    );
+    showFlash('Pinned');
+  };
+
+  const handleExtractColors = async () => {
+    if (!src || samplingColors) return;
+    setSamplingColors(true);
+    try {
+      const colors = await samplePalette(src);
+      setPalette(colors);
+      if (colors.length === 0) showFlash('Colors unavailable');
+    } finally {
+      setSamplingColors(false);
+    }
+  };
+
+  const handleCopyHex = async (hex: string) => {
+    try {
+      await navigator.clipboard.writeText(hex);
+      showFlash(`Copied ${hex}`);
+    } catch {
+      showFlash('Copy unavailable');
+    }
+  };
+
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!isImage) return;
     const factor = Math.exp(-e.deltaY * 0.0015);
@@ -188,21 +292,37 @@ export const MediaLightbox: React.FC = () => {
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isImage || scale <= 1) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y };
+    const isPrimary = e.button === 0;
+    const isMiddle = e.button === 1;
+    if (!isPrimary && !isMiddle) return;
+    if (isMiddle) e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture can fail if the pointer was already released.
+    }
+    dragRef.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y, button: e.button };
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
     if (!d) return;
     setPan({ x: d.px + (e.clientX - d.sx), y: d.py + (e.clientY - d.sy) });
   };
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current) {
-      dragRef.current = null;
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
+  const releaseDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
     }
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    if (e.button >= 0 && e.button !== d.button) return;
+    releaseDrag(e);
+  };
+  const onPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    releaseDrag(e);
   };
 
   const btnCls =
@@ -222,14 +342,14 @@ export const MediaLightbox: React.FC = () => {
         className="relative max-w-[92vw] max-h-[90vh] flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden text-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 px-4 py-3 border-b border-slate-800 bg-slate-900/95">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 border-b border-slate-800 bg-slate-900/95">
           <div className="min-w-0">
             <div className="text-[13px] font-bold truncate">{active.title}</div>
             {active.subtitle && (
               <div className="text-[12px] text-slate-400 truncate">{active.subtitle}</div>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
             {flash && (
               <span
                 role="status"
@@ -252,11 +372,30 @@ export const MediaLightbox: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={handleExtractColors}
+                  disabled={samplingColors}
+                  title="Pull the main colors out of this image"
+                  className={`${btnCls} disabled:opacity-50 disabled:cursor-wait`}
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>{samplingColors ? 'Sampling…' : 'Extract Colors'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => (scale === 1 ? setScale(2) : resetView())}
                   className={btnCls}
                 >
                   {scale === 1 ? <ZoomIn className="w-3.5 h-3.5" /> : <ZoomOut className="w-3.5 h-3.5" />}
                   <span>{scale === 1 ? 'Zoom' : 'Fit'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePinFloatingRef}
+                  title="Pin as a floating reference you can drag over the studio"
+                  className={btnCls}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Pin floating ref</span>
                 </button>
               </>
             )}
@@ -275,13 +414,43 @@ export const MediaLightbox: React.FC = () => {
           </div>
         </div>
 
+        {isImage && palette && palette.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-slate-800 bg-slate-900/80 text-[11px] text-slate-300">
+            <span className="font-semibold text-slate-400">Colors</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {palette.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => handleCopyHex(hex)}
+                  title={`Click to copy ${hex}`}
+                  aria-label={`Copy color ${hex}`}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-700 bg-slate-800/80 hover:border-slate-500 cursor-pointer transition-colors"
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-sm border border-white/15 shrink-0"
+                    style={{ backgroundColor: hex }}
+                  />
+                  <span className="font-mono text-[11px] tabular-nums">{hex}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div
           className="relative flex-1 overflow-hidden flex items-center justify-center p-4 bg-slate-950/70 min-w-[360px] min-h-[220px]"
           onWheel={onWheel}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onMouseDown={(e) => {
+            if (e.button === 1) e.preventDefault();
+          }}
+          onAuxClick={(e) => {
+            if (e.button === 1) e.preventDefault();
+          }}
         >
           {hasGallery && (
             <>

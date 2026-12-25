@@ -1,7 +1,34 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { X, Image as ImageIcon, Paperclip, Crosshair, Layers } from 'lucide-react';
 import type { InlinePromptSegment } from '../types/studio';
 import { openMediaLightbox } from './MediaLightbox';
+
+const PROMPT_HISTORY_KEY = 'studio:prompt-history';
+const MAX_PROMPT_HISTORY = 5;
+
+function loadPromptHistory(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(PROMPT_HISTORY_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.replace(/\s+/g, ' ').trim())
+        .slice(0, MAX_PROMPT_HISTORY);
+    }
+  } catch {
+    // Storage can be unavailable in private or sandboxed windows.
+  }
+  return [];
+}
+
+function savePromptHistory(items: string[]): void {
+  try {
+    window.sessionStorage.setItem(PROMPT_HISTORY_KEY, JSON.stringify(items));
+  } catch {
+    // Storage can be unavailable in private or sandboxed windows.
+  }
+}
 
 interface InlineMediaPromptProps {
   segments: InlinePromptSegment[];
@@ -14,6 +41,8 @@ interface InlineMediaPromptProps {
   minHeightClass?: string;
   maxHeightClass?: string;
   onSubmit?: () => void;
+  mentionOptions?: { id: string; label: string; kind?: string }[];
+  assistantName?: string;
 }
 
 /**
@@ -35,12 +64,27 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
   minHeightClass = 'min-h-[120px]',
   maxHeightClass = 'max-h-[210px]',
   onSubmit,
+  assistantName,
 }) => {
+  const aiLabel = assistantName?.trim() || 'AI';
   const [dragOver, setDragOver] = useState(false);
   const [tailText, setTailText] = useState('');
+  const [liveHasText, setLiveHasText] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastCaretRef = useRef<{ segIdx: number; offset: number } | null>(null);
+  const historyRef = useRef<string[]>([]);
+  const [historyCount, setHistoryCount] = useState<number>(() => {
+    const stored = loadPromptHistory();
+    historyRef.current = stored;
+    return stored.length;
+  });
+  const historyCursorRef = useRef(-1);
+  const skipAutoRecordRef = useRef(false);
+  const prevSnapshotRef = useRef<{ hasContent: boolean; text: string }>({
+    hasContent: false,
+    text: '',
+  });
 
   const ensureCaretVisible = useCallback(() => {
     const container = scrollRef.current;
@@ -84,13 +128,171 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
     }
   }, []);
 
+  const segmentsText = segments
+    .filter((s) => s.type === 'text')
+    .map((s) => (s.text ?? '').trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const draftText = segments.length > 0 ? segmentsText : tailText.replace(/\s+/g, ' ').trim();
+  const mediaCount = segments.filter((s) => s.type === 'media').length;
+  const hasContent = mediaCount > 0 || draftText.length > 0;
+
+  const recordDraft = useCallback((text: string) => {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    const stored = loadPromptHistory();
+    const base = stored.length > 0 ? stored : historyRef.current;
+    if (base[0] === cleaned) {
+      historyRef.current = base;
+      setHistoryCount(base.length);
+      return;
+    }
+    const next = [cleaned, ...base.filter((item) => item !== cleaned)].slice(0, MAX_PROMPT_HISTORY);
+    historyRef.current = next;
+    savePromptHistory(next);
+    setHistoryCount(next.length);
+  }, []);
+
+  const recallHistory = useCallback(
+    (step: -1 | 1): boolean => {
+      const stored = loadPromptHistory();
+      const history = stored.length > 0 ? stored : historyRef.current;
+      historyRef.current = history;
+      if (history.length === 0) return false;
+      setHistoryCount(history.length);
+      const currentCursor = historyCursorRef.current;
+      const nextCursor = step === -1 ? currentCursor + 1 : currentCursor - 1;
+
+      skipAutoRecordRef.current = true;
+
+      if (nextCursor < 0) {
+        historyCursorRef.current = -1;
+        lastCaretRef.current = null;
+        setTailText('');
+        onChangeSegments([]);
+        return true;
+      }
+
+      const clamped = Math.min(history.length - 1, nextCursor);
+      historyCursorRef.current = clamped;
+      const draft = history[clamped];
+      setTailText(draft);
+      onChangeSegments([{ type: 'text', text: draft }]);
+      lastCaretRef.current = { segIdx: 0, offset: draft.length };
+      requestAnimationFrame(() => {
+        const el = scrollRef.current?.querySelector<HTMLElement>('[data-seg-idx="0"]');
+        if (el) {
+          el.focus();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+        ensureCaretVisible();
+      });
+      return true;
+    },
+    [ensureCaretVisible, onChangeSegments]
+  );
+
+  useEffect(() => {
+    const hasMedia = segments.some((s) => s.type === 'media');
+    const segText = segments
+      .filter((s) => s.type === 'text')
+      .map((s) => (s.text ?? '').trim())
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    // A parent can clear segments to [] while the local textarea still holds its last value.
+    const staleTextarea = segments.length === 0 && tailText.length > 0;
+    if (staleTextarea) setTailText('');
+    const currentHasContent = staleTextarea
+      ? false
+      : hasMedia || (segments.length > 0 ? segText.length > 0 : tailText.trim().length > 0);
+    const currentText = staleTextarea
+      ? ''
+      : segments.length > 0
+        ? segText
+        : tailText.replace(/\s+/g, ' ').trim();
+    const prev = prevSnapshotRef.current;
+    if (prev.hasContent && !currentHasContent && prev.text && !skipAutoRecordRef.current) {
+      recordDraft(prev.text);
+    }
+    if (!currentHasContent) historyCursorRef.current = -1;
+    skipAutoRecordRef.current = false;
+    prevSnapshotRef.current = { hasContent: currentHasContent, text: currentText };
+    setLiveHasText(currentHasContent);
+  }, [segments, tailText, recordDraft]);
+
+  const handleClear = useCallback(() => {
+    const removedMedia = segments.filter((s) => s.type === 'media');
+    skipAutoRecordRef.current = true;
+    historyCursorRef.current = -1;
+    lastCaretRef.current = null;
+    setLiveHasText(false);
+    setTailText('');
+    onChangeSegments([]);
+    removedMedia.forEach((seg) => onRemoveSegment?.(seg));
+  }, [segments, onChangeSegments, onRemoveSegment]);
+
+  const readLiveDraft = (): string => {
+    if (segments.length === 0) return tailText.replace(/\s+/g, ' ').trim();
+    return segments
+      .map((seg, idx) => {
+        if (seg.type !== 'text') return '';
+        const domEl = scrollRef.current?.querySelector<HTMLElement>(`[data-seg-idx="${idx}"]`);
+        return domEl ? domEl.textContent ?? '' : seg.text ?? '';
+      })
+      .filter((part) => part.trim().length > 0)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  const readLiveHasContent = (): boolean => {
+    if (segments.some((s) => s.type === 'media')) return true;
+    return readLiveDraft().length > 0;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      if (onSubmit) {
+        const liveDraft = readLiveDraft();
+        if (liveDraft.length > 0) {
+          recordDraft(liveDraft);
+          skipAutoRecordRef.current = true;
+        }
+        onSubmit();
+      }
+      return;
+    }
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowUp') {
+      if (!readLiveHasContent() || historyCursorRef.current >= 0) {
+        if (recallHistory(-1)) e.preventDefault();
+      }
+    } else if (e.key === 'ArrowDown' && historyCursorRef.current >= 0) {
+      if (recallHistory(1)) e.preventDefault();
+    }
+  };
+
   const handleRemoveMedia = (idx: number) => {
     const removed = segments[idx];
+    historyCursorRef.current = -1;
+    skipAutoRecordRef.current = true;
     onChangeSegments(segments.filter((_, i) => i !== idx));
     if (removed) onRemoveSegment?.(removed);
   };
 
   const handleTextEdit = (idx: number, value: string) => {
+    historyCursorRef.current = -1;
+    skipAutoRecordRef.current = true;
     const next = segments.map((seg, i) => (i === idx ? { ...seg, text: value } : seg));
     onChangeSegments(next);
   };
@@ -98,6 +300,8 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
   const spliceMediaAtCaret = useCallback(
     (added: InlinePromptSegment[]) => {
       if (added.length === 0) return;
+      historyCursorRef.current = -1;
+      skipAutoRecordRef.current = true;
 
       // Read any live unsaved DOM text inside contentEditable spans before splicing
       const currentSegments = segments.map((seg, idx) => {
@@ -240,8 +444,7 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
   const wellCls = darkMode
     ? 'bg-slate-950/70 border-slate-700 text-slate-100 focus-within:border-indigo-400'
     : 'bg-[#f8f9fb] border-slate-200 text-slate-800 focus-within:bg-white focus-within:border-slate-400';
-
-  const mediaCount = segments.filter((s) => s.type === 'media').length;
+  const showClear = hasContent || liveHasText;
 
   return (
     <div
@@ -252,12 +455,7 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
       onPaste={handlePaste}
-      onKeyDown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-          e.preventDefault();
-          onSubmit?.();
-        }
-      }}
+      onKeyDown={handleKeyDown}
       className={`rounded-lg border px-3 py-2.5 text-[13px] transition-colors flex flex-col relative ${wellCls} ${
         dragOver ? 'ring-2 ring-indigo-500/40 border-indigo-500' : ''
       }`}
@@ -284,6 +482,8 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
             rows={4}
             value={tailText}
             onChange={(e) => {
+              historyCursorRef.current = -1;
+              skipAutoRecordRef.current = true;
               setTailText(e.target.value);
               onChangeSegments([{ type: 'text', text: e.target.value }]);
               lastCaretRef.current = { segIdx: 0, offset: e.target.selectionStart ?? e.target.value.length };
@@ -413,6 +613,9 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
                 onClick={(e) => captureCaretForSegment(idx, e.currentTarget)}
                 onMouseUp={(e) => captureCaretForSegment(idx, e.currentTarget)}
                 onInput={(e) => {
+                  historyCursorRef.current = -1;
+                  skipAutoRecordRef.current = true;
+                  setLiveHasText((e.currentTarget.textContent || '').trim().length > 0);
                   captureCaretForSegment(idx, e.currentTarget);
                   ensureCaretVisible();
                 }}
@@ -463,8 +666,33 @@ export const InlineMediaPrompt: React.FC<InlineMediaPromptProps> = ({
           <Paperclip className="w-3 h-3" />
           <span>Drop images, videos, GIFs, or files here</span>
         </button>
-        <span className="tabular-nums">
-          {mediaCount} {mediaCount === 1 ? 'ref' : 'refs'}
+        <span className="flex items-center gap-2 tabular-nums">
+          {historyCount > 0 && !showClear && (
+            <span
+              title={`Press Up arrow in an empty prompt to recall a recent direction for ${aiLabel}`}
+              className={`inline-flex items-center gap-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-400'}`}
+            >
+              <span aria-hidden="true">↑</span>
+              <span>History</span>
+            </span>
+          )}
+          {showClear && (
+            <button
+              type="button"
+              onClick={handleClear}
+              title={`Clear this draft for ${aiLabel}`}
+              className={`px-1.5 py-0.5 rounded-md border font-medium cursor-pointer transition-colors ${
+                darkMode
+                  ? 'border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white hover:border-slate-500'
+                  : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:border-slate-400'
+              }`}
+            >
+              Clear
+            </button>
+          )}
+          <span>
+            {mediaCount} {mediaCount === 1 ? 'ref' : 'refs'}
+          </span>
         </span>
       </div>
     </div>

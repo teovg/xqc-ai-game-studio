@@ -77,7 +77,9 @@ function getRig(): OffscreenRig {
   renderer.toneMappingExposure = 1.18;
 
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const envScene = new RoomEnvironment();
+  const envMap = pmrem.fromScene(envScene, 0.04).texture;
+  envScene.dispose();
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   const shadowTexture = createSoftShadowTexture();
@@ -129,8 +131,9 @@ async function renderSingleGlb(glbPath: string): Promise<GlbRenderResult> {
   const root = gltf.scene;
 
   const isRawSculpt = glbPath.includes('-raw.glb');
-  const isBall = glbPath.endsWith('/ball.glb');
-  const isCourt = glbPath.endsWith('/court.glb');
+  const isDemoAsset = glbPath.startsWith('/assets/space-hoops/');
+  const isBall = isDemoAsset && glbPath.endsWith('/ball.glb');
+  const isCourt = isDemoAsset && glbPath.endsWith('/court.glb');
 
   if (isRawSculpt) {
     const clayMat = new THREE.MeshStandardMaterial({
