@@ -40,6 +40,12 @@ import type { NormalizedStudioDataset } from '../utils/studioAdapters';
 import { FloatingPromptBox, type AttachedMedia } from '../components/FloatingPromptBox';
 import { ResizeHandle } from '../components/ResizeHandle';
 import {
+  playGlobalAudio,
+  pauseGlobalAudio,
+  stopGlobalAudio,
+  subscribeGlobalAudio,
+} from '../utils/globalAudioBus';
+import {
   decodeWaveformPeaks,
   generateDeterministicWaveform,
 } from '../utils/audioWaveform';
@@ -647,6 +653,16 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
 
   // Per-sound real decoded waveforms, A-B regions, loop states, and pitch shift
   const [waveformsById, setWaveformsById] = useState<Record<string, DecodedWaveformEntry>>({});
+  const [fxPreset, setFxPreset] = useState<'dry' | 'cave' | 'radio' | 'underwater' | 'far'>('dry');
+  const [reverseAudition, setReverseAudition] = useState<boolean>(false);
+  const [fadeInSec, setFadeInSec] = useState<number>(0);
+  const [fadeOutSec, setFadeOutSec] = useState<number>(0);
+  const [waveViewMode, setWaveViewMode] = useState<'wave' | 'spectrum'>('wave');
+  const [peakStatus, setPeakStatus] = useState<'idle' | 'clean' | 'loud' | 'clip'>('idle');
+  const [spectrumBars, setSpectrumBars] = useState<number[]>(() => Array(16).fill(12));
+  const fxSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const analyserRafRef = useRef<number | null>(null);
+  const decodedBufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
   const [abRegionById, setAbRegionById] = useState<Record<string, AbRegion | null>>({});
   const [loopEnabledById, setLoopEnabledById] = useState<Record<string, boolean>>({});
   const [pitchSemitonesById, setPitchSemitonesById] = useState<Record<string, number>>({});
@@ -748,6 +764,19 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
       window.clearTimeout(hoverDelayTimerRef.current);
       hoverDelayTimerRef.current = null;
     }
+    if (analyserRafRef.current !== null) {
+      cancelAnimationFrame(analyserRafRef.current);
+      analyserRafRef.current = null;
+    }
+    if (fxSourceRef.current) {
+      try {
+        fxSourceRef.current.stop();
+        fxSourceRef.current.disconnect();
+      } catch {
+        // already stopped
+      }
+      fxSourceRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -775,7 +804,31 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
     playingSoundRef.current = null;
     playbackSourceRef.current = null;
     setPlayingId(null);
+    setPeakStatus('idle');
   }, []);
+
+  // Sync with GlobalMiniAudioBar so pausing from the bottom bar updates local playing state
+  useEffect(() => {
+    return subscribeGlobalAudio((gs) => {
+      if (!gs.playing && gs.track && playingSoundRef.current?.id === gs.track.id) {
+        setPlayingId(null);
+      }
+    });
+  }, []);
+
+  // Build procedural stereo impulse response for Cave / Hall reverb
+  const buildReverbImpulse = (ctx: AudioContext, seconds = 1.6, decay = 2.6): AudioBuffer => {
+    const rate = ctx.sampleRate;
+    const len = Math.floor(rate * seconds);
+    const impulse = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch += 1) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i += 1) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return impulse;
+  };
 
   // Seed deterministic waveforms synchronously & decode real peaks asynchronously
   useEffect(() => {
@@ -1020,6 +1073,150 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
     }
     return synthCtxRef.current;
   }, []);
+
+  // Play with live Web Audio FX chain (Cave / Radio / Underwater / Far), Reverse, Fade-In/Out & AnalyserNode peak/spectrum
+  const playWithWebAudioFx = useCallback(
+    async (snd: SoundAssetItem, startFrac = 0) => {
+      const ctx = getAudioContext();
+      if (!ctx || !snd.audioPath || masterMutedRef.current) return false;
+      try {
+        let buffer = decodedBufferCacheRef.current.get(snd.audioPath);
+        if (!buffer) {
+          const resp = await fetch(snd.audioPath);
+          if (!resp.ok) return false;
+          const arr = await resp.arrayBuffer();
+          buffer = await ctx.decodeAudioData(arr);
+          decodedBufferCacheRef.current.set(snd.audioPath, buffer);
+        }
+
+        // Non-destructively clone & reverse if Reverse toggle is active
+        let playBuf = buffer;
+        if (reverseAudition) {
+          playBuf = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+          for (let ch = 0; ch < buffer.numberOfChannels; ch += 1) {
+            const srcData = buffer.getChannelData(ch);
+            const dstData = playBuf.getChannelData(ch);
+            for (let i = 0; i < srcData.length; i += 1) {
+              dstData[i] = srcData[srcData.length - 1 - i];
+            }
+          }
+        }
+
+        const src = ctx.createBufferSource();
+        src.buffer = playBuf;
+        src.playbackRate.value = semitonesToRate(pitchSemitonesByIdRef.current[snd.id] ?? 0);
+
+        const gainNode = ctx.createGain();
+        const normVol = clampNumber(volumePctRef.current / 100, 0, 1);
+        const now = ctx.currentTime;
+        const startOffset = clampNumber(startFrac * playBuf.duration, 0, Math.max(0, playBuf.duration - 0.05));
+        const segDur = Math.max(0.1, (playBuf.duration - startOffset) / src.playbackRate.value);
+
+        if (fadeInSec > 0) {
+          gainNode.gain.setValueAtTime(0.001, now);
+          gainNode.gain.linearRampToValueAtTime(normVol, now + Math.min(fadeInSec, segDur * 0.5));
+        } else {
+          gainNode.gain.setValueAtTime(normVol, now);
+        }
+        if (fadeOutSec > 0 && segDur > 0.15) {
+          const foStart = Math.max(now + 0.02, now + segDur - Math.min(fadeOutSec, segDur * 0.5));
+          gainNode.gain.setValueAtTime(normVol, foStart);
+          gainNode.gain.linearRampToValueAtTime(0.001, now + segDur);
+        }
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+
+        // Wire FX chain
+        if (fxPreset === 'cave') {
+          const convolver = ctx.createConvolver();
+          convolver.buffer = buildReverbImpulse(ctx, 1.8, 2.4);
+          const wetGain = ctx.createGain();
+          wetGain.gain.value = 0.45;
+          const dryGain = ctx.createGain();
+          dryGain.gain.value = 0.72;
+          src.connect(dryGain);
+          dryGain.connect(gainNode);
+          src.connect(convolver);
+          convolver.connect(wetGain);
+          wetGain.connect(gainNode);
+        } else if (fxPreset === 'radio') {
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1400;
+          bp.Q.value = 2.2;
+          src.connect(bp);
+          bp.connect(gainNode);
+        } else if (fxPreset === 'underwater') {
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 420;
+          lp.Q.value = 1.5;
+          src.connect(lp);
+          lp.connect(gainNode);
+        } else if (fxPreset === 'far') {
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 1800;
+          const distGain = ctx.createGain();
+          distGain.gain.value = 0.55;
+          src.connect(lp);
+          lp.connect(distGain);
+          distGain.connect(gainNode);
+        } else {
+          src.connect(gainNode);
+        }
+
+        gainNode.connect(analyser);
+        analyser.connect(ctx.destination);
+
+        pauseGlobalAudio();
+        fxSourceRef.current = src;
+        playingSoundRef.current = snd;
+        playbackSourceRef.current = 'manual';
+        setPlayingId(snd.id);
+
+        const timeData = new Float32Array(analyser.fftSize);
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        const tickMeter = () => {
+          if (fxSourceRef.current !== src) return;
+          analyser.getFloatTimeDomainData(timeData);
+          let peak = 0;
+          for (let i = 0; i < timeData.length; i += 1) {
+            const abs = Math.abs(timeData[i]);
+            if (abs > peak) peak = abs;
+          }
+          setPeakStatus(peak >= 0.96 ? 'clip' : peak >= 0.72 ? 'loud' : 'clean');
+          analyser.getByteFrequencyData(freqData);
+          const bins: number[] = [];
+          const step = Math.max(1, Math.floor(freqData.length / 16));
+          for (let b = 0; b < 16; b += 1) {
+            bins.push(Math.max(8, Math.round((freqData[b * step] / 255) * 100)));
+          }
+          setSpectrumBars(bins);
+          analyserRafRef.current = requestAnimationFrame(tickMeter);
+        };
+        analyserRafRef.current = requestAnimationFrame(tickMeter);
+
+        src.onended = () => {
+          if (fxSourceRef.current === src) {
+            fxSourceRef.current = null;
+            if (analyserRafRef.current !== null) {
+              cancelAnimationFrame(analyserRafRef.current);
+              analyserRafRef.current = null;
+            }
+            setPlayingId(null);
+            setPeakStatus('idle');
+          }
+        };
+        src.start(0, startOffset);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [fadeInSec, fadeOutSec, fxPreset, getAudioContext, reverseAudition]
+  );
 
   const startMusicBed = useCallback(
     (snd: SoundAssetItem, normalized: number) => {
@@ -1291,6 +1488,41 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
       setPlayingId(snd.id);
       setProgressMap((prev) => ({ ...prev, [snd.id]: Math.round(targetFrac * 100) }));
 
+      // If Web Audio FX, Reverse, Fade-In/Out, or Spectrum view is active on manual playback, route through Web Audio FX chain
+      if (
+        source === 'manual' &&
+        (fxPreset !== 'dry' || reverseAudition || fadeInSec > 0 || fadeOutSec > 0 || waveViewMode === 'spectrum')
+      ) {
+        void playWithWebAudioFx(snd, targetFrac).then((ok) => {
+          if (!ok) {
+            triggerSynthFallback(snd, useMusicBed, {
+              startFrac: targetFrac,
+              takeOverride: options?.takeOverride,
+              source,
+              silentToast: options?.silentToast,
+            });
+          }
+        });
+        return;
+      }
+
+      // Sync manual dry playback to the GlobalMiniAudioBar bus so audio persists across tabs!
+      if (source === 'manual') {
+        playGlobalAudio(
+          {
+            id: snd.id,
+            name: snd.name,
+            category: snd.category,
+            audioPath: snd.audioPath,
+            gameId: activeGame,
+            duration: getSoundDurationSec(snd),
+          },
+          { muted: masterMutedRef.current, startTime: targetFrac * getSoundDurationSec(snd) }
+        );
+        setPeakStatus('clean');
+        return;
+      }
+
       audio.play().catch(() => {
         triggerSynthFallback(snd, useMusicBed, {
           startFrac: targetFrac,
@@ -1315,6 +1547,7 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
         playbackSourceRef.current === 'manual'
       ) {
         stopAllAudio();
+        stopGlobalAudio();
         return;
       }
       startSoundPlayback(snd, { forceMixOverMusic, source: 'manual' });
@@ -2487,6 +2720,7 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
             width={sidebarWidth}
             minWidth={180}
             maxWidth={340}
+            defaultSize={220}
             onResize={setSidebarWidth}
             darkMode={darkMode}
             ariaLabel="Resize sounds sidebar"
@@ -2830,6 +3064,202 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
 
               <button
                 type="button"
+                onClick={() => {
+                  const takes = getSoundTakes(activeSound);
+                  const nextTake = takes[Math.floor(Math.random() * takes.length)] ?? activeSound.version;
+                  setActiveTakeBySoundId((prev) => ({ ...prev, [activeSound.id]: nextTake }));
+                  triggerRapidFire(activeSound);
+                  showAudioToast(`Randomizing takes (5×) across ${takes.join('/')} with ±5% pitch/vol`);
+                }}
+                title="Cycle takes randomly with ±5% pitch & volume variation (FMOD-style anti-repetition check)"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                    : 'bg-white border-[#e5e7eb] text-[#111827] hover:bg-[#f3f4f6]'
+                }`}
+              >
+                <span>Randomize Takes (5×)</span>
+              </button>
+
+              {/* Live Web Audio FX Audition + Reverse + Fade-In/Out + Wave|Spectrum + Peak Status */}
+              <div className="w-full pt-1.5 mt-1 border-t border-black/10 dark:border-white/10 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className={`text-[10.5px] font-semibold ${darkMode ? 'text-slate-400' : 'text-[#6b7280]'}`}>
+                    Space / FX:
+                  </span>
+                  {(
+                    [
+                      { id: 'dry', label: 'Dry' },
+                      { id: 'cave', label: 'Cave / Hall' },
+                      { id: 'radio', label: 'Radio' },
+                      { id: 'underwater', label: 'Underwater' },
+                      { id: 'far', label: 'Far' },
+                    ] as const
+                  ).map((fx) => (
+                    <button
+                      key={fx.id}
+                      type="button"
+                      onClick={() => setFxPreset(fx.id)}
+                      className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors ${
+                        fxPreset === fx.id
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : darkMode
+                          ? 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                          : 'bg-white border-[#e5e7eb] text-[#4b5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      {fx.label}
+                    </button>
+                  ))}
+                  {fxPreset !== 'dry' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fxNames = {
+                          cave: 'Cave / Hall reverb',
+                          radio: 'Radio / Walkie filter',
+                          underwater: 'Underwater muffled filter',
+                          far: 'Far Distance attenuation',
+                        };
+                        onAddToReviewQueue({
+                          targetId: activeSound.id,
+                          targetName: activeSound.name,
+                          tab: 'sounds',
+                          note: `Apply ${fxNames[fxPreset]} feel to "${activeSound.name}"${
+                            fadeInSec > 0 || fadeOutSec > 0
+                              ? ` (Fade in ${fadeInSec}s, Fade out ${fadeOutSec}s)`
+                              : ''
+                          }${reverseAudition ? ' (Reversed)' : ''}.`,
+                          attachments: [],
+                          action: 'request-change',
+                        });
+                        showAudioToast(`Queued ${fxNames[fxPreset]} for ${activeSound.name}`);
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      Queue with this FX
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setReverseAudition((v) => !v)}
+                    aria-pressed={reverseAudition}
+                    title="Audition this audio buffer reversed in memory"
+                    className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium cursor-pointer ${
+                      reverseAudition
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-300'
+                        : 'bg-white border-[#e5e7eb] text-[#4b5563]'
+                    }`}
+                  >
+                    Reverse
+                  </button>
+
+                  <label className="inline-flex items-center gap-1 text-[10.5px]">
+                    <span className={darkMode ? 'text-slate-400' : 'text-[#6b7280]'}>In</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.1}
+                      value={fadeInSec}
+                      onChange={(e) => setFadeInSec(Number(e.target.value))}
+                      aria-label="Fade in seconds"
+                      className="w-12 accent-indigo-500 cursor-pointer"
+                    />
+                    <span className="tabular-nums w-6">{fadeInSec.toFixed(1)}s</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[10.5px]">
+                    <span className={darkMode ? 'text-slate-400' : 'text-[#6b7280]'}>Out</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.1}
+                      value={fadeOutSec}
+                      onChange={(e) => setFadeOutSec(Number(e.target.value))}
+                      aria-label="Fade out seconds"
+                      className="w-12 accent-indigo-500 cursor-pointer"
+                    />
+                    <span className="tabular-nums w-6">{fadeOutSec.toFixed(1)}s</span>
+                  </label>
+
+                  <div
+                    className={`inline-flex items-center p-0.5 rounded-md border text-[10.5px] ${
+                      darkMode ? 'bg-slate-800 border-slate-700' : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setWaveViewMode('wave')}
+                      className={`px-1.5 py-0.2 rounded cursor-pointer font-medium ${
+                        waveViewMode === 'wave'
+                          ? darkMode
+                            ? 'bg-slate-600 text-white'
+                            : 'bg-white text-[#111827] shadow-2xs'
+                          : 'opacity-70'
+                      }`}
+                    >
+                      Wave
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaveViewMode('spectrum')}
+                      className={`px-1.5 py-0.2 rounded cursor-pointer font-medium ${
+                        waveViewMode === 'spectrum'
+                          ? darkMode
+                            ? 'bg-slate-600 text-white'
+                            : 'bg-white text-[#111827] shadow-2xs'
+                          : 'opacity-70'
+                      }`}
+                    >
+                      Spectrum
+                    </button>
+                  </div>
+
+                  {/* Real-Time Plain-English Peak / Clipping Meter */}
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
+                      peakStatus === 'clip'
+                        ? 'bg-rose-500/20 border-rose-500 text-rose-400'
+                        : peakStatus === 'loud'
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-400'
+                        : peakStatus === 'clean'
+                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
+                        : darkMode
+                        ? 'bg-slate-800 border-slate-700 text-slate-400'
+                        : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#6b7280]'
+                    }`}
+                  >
+                    {peakStatus === 'clip'
+                      ? 'Too loud — clips'
+                      : peakStatus === 'loud'
+                      ? 'Loud'
+                      : peakStatus === 'clean'
+                      ? 'Clean'
+                      : 'Meter ready'}
+                  </span>
+                </div>
+
+                {waveViewMode === 'spectrum' && (
+                  <div className="w-full h-10 rounded-lg bg-slate-950/85 border border-slate-800 px-2 py-1.5 flex items-end gap-1">
+                    {spectrumBars.map((h, idx) => (
+                      <div
+                        key={idx}
+                        style={{ height: `${Math.max(10, Math.min(100, h))}%` }}
+                        className="flex-1 rounded-t bg-gradient-to-t from-indigo-500 via-sky-400 to-emerald-300 transition-[height] duration-75"
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
                 onClick={() => flipTakeV1V2(activeSound)}
                 title="Instantly flip between v1 and v2 playback at the same timestamp"
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
@@ -3082,6 +3512,18 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
                     <div
                       key={snd.id}
                       data-sound-card-id={snd.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(
+                          'application/x-studio-item',
+                          JSON.stringify({
+                            targetId: snd.id,
+                            targetName: snd.name,
+                            tab: 'sounds',
+                          })
+                        );
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
                       onClick={(e) => handleCardSelect(e, snd)}
                       onContextMenu={(e) => soundMenu.openMenu(e, snd)}
                       onMouseEnter={() => handleCardMouseEnter(snd)}
@@ -3594,6 +4036,7 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
                 width={rightPanelWidth}
                 minWidth={310}
                 maxWidth={540}
+                defaultSize={360}
                 onResize={setRightPanelWidth}
                 darkMode={darkMode}
                 ariaLabel="Resize sounds direction panel"

@@ -829,8 +829,47 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
   const [drawingPoints, setDrawingPoints] = useState<JointPt[] | null>(null);
   const drawingFrameRef = useRef<number | null>(null);
 
-  // Onion skinning + quad view + hand pose
+  // Onion skinning + quad view + hand pose + Wave 2D pro tools
   const [onionSkin, setOnionSkin] = useState<number>(0);
+  const [ghostGrease, setGhostGrease] = useState<boolean>(true);
+  const [showArcBalance, setShowArcBalance] = useState<boolean>(false);
+  const [flipStageH, setFlipStageH] = useState<boolean>(false);
+  const [bookmarkedFrames, setBookmarkedFrames] = useState<number[]>([12, 24]);
+  const [animNotifies, setAnimNotifies] = useState<
+    { id: string; frame: number; kind: 'SFX' | 'VFX' | 'Hitbox' | 'Shake' | 'Footstep'; label: string }[]
+  >([
+    { id: 'ntf-1', frame: 8, kind: 'Footstep', label: 'Left plant' },
+    { id: 'ntf-2', frame: 18, kind: 'Hitbox', label: 'Impact ON' },
+    { id: 'ntf-3', frame: 20, kind: 'SFX', label: 'Hit thud' },
+  ]);
+
+  const toggleFrameBookmark = useCallback((frame: number) => {
+    setBookmarkedFrames((prev) =>
+      prev.includes(frame) ? prev.filter((f) => f !== frame) : [...prev, frame].sort((a, b) => a - b)
+    );
+  }, []);
+
+  const addAnimNotifyAtFrame = useCallback(
+    (kind: 'SFX' | 'VFX' | 'Hitbox' | 'Shake' | 'Footstep', frame: number) => {
+      const defaults: Record<'SFX' | 'VFX' | 'Hitbox' | 'Shake' | 'Footstep', string> = {
+        SFX: 'Sound cue',
+        VFX: 'Spark burst',
+        Hitbox: 'Hitbox ON',
+        Shake: 'Cam punch',
+        Footstep: 'Footstep',
+      };
+      setAnimNotifies((prev) => [
+        ...prev,
+        { id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, frame, kind, label: defaults[kind] },
+      ]);
+    },
+    []
+  );
+
+  const activeFrameNotifies = useMemo(
+    () => animNotifies.filter((n) => Math.abs(n.frame - currentFrame) <= 1),
+    [animNotifies, currentFrame]
+  );
   const [quadView, setQuadView] = useState<boolean>(false);
   const [handPose, setHandPose] = useState<HandPose>('Relaxed');
 
@@ -1141,6 +1180,26 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
     [activeMove.pose, currentFrame, totalFrames, mirrorLR, motionStyle, inPlace, firmFeet]
   );
 
+  const motionArcPoints = useMemo(() => {
+    if (!showArcBalance) return { wristPath: '', pelvisPath: '' };
+    const wristPts: string[] = [];
+    const pelvisPts: string[] = [];
+    for (let f = 1; f <= totalFrames; f += 2) {
+      const sk = computeSkeletonPose(
+        activeMove.pose,
+        f,
+        totalFrames,
+        mirrorLR,
+        motionStyle,
+        inPlace,
+        firmFeet
+      );
+      wristPts.push(`${sk.rWrist.x.toFixed(1)},${sk.rWrist.y.toFixed(1)}`);
+      pelvisPts.push(`${sk.pelvis.x.toFixed(1)},${sk.pelvis.y.toFixed(1)}`);
+    }
+    return { wristPath: wristPts.join(' '), pelvisPath: pelvisPts.join(' ') };
+  }, [showArcBalance, activeMove.pose, totalFrames, mirrorLR, motionStyle, inPlace, firmFeet]);
+
   const rangeById = useMemo(() => {
     const map = new Map<string, FrameRangeMark>();
     markedRanges.forEach((r) => map.set(r.id, r));
@@ -1365,6 +1424,15 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           .join(', ')}.`
       : '';
 
+  const notifyNote =
+    animNotifies.length > 0
+      ? ` Events: ${animNotifies
+          .slice()
+          .sort((a, b) => a.frame - b.frame)
+          .map((n) => `[f${n.frame} · ${n.kind}: ${n.label}]`)
+          .join(' ')}.`
+      : '';
+
   const handleQueuePrompt = () => {
     const clean = serializedDirection;
     if (!clean) return;
@@ -1379,7 +1447,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
       targetId: `${activeGame}-anim-${activeMove.id}-f${currentFrame}`,
       targetName: `${activeMove.label} · ${rangeSummary}`,
       tab: 'anim-mocap',
-      note: `[${activeMove.label} · ${rangeSummary} · ${trimSummary} · ${motionStyle} · ${cameraPreset} cam · Hand: ${handPose}] ${clean}${greaseNote}`,
+      note: `[${activeMove.label} · ${rangeSummary} · ${trimSummary} · ${motionStyle} · ${cameraPreset} cam · Hand: ${handPose}] ${clean}${greaseNote}${notifyNote}`,
       attachments:
         activeGame === 'last-lantern'
           ? [{ name: 'walk-cycle.webp', previewUrl: '/assets/last-lantern/walk-cycle.webp' }]
@@ -1847,6 +1915,20 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
         focusDirectionEditor();
         return;
       }
+
+      if (lower === 'm') {
+        if (e.repeat) return;
+        e.preventDefault();
+        toggleFrameBookmark(currentFrame);
+        return;
+      }
+
+      if (lower === 'h') {
+        if (e.repeat) return;
+        e.preventDefault();
+        setFlipStageH((v) => !v);
+        return;
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -2054,6 +2136,56 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
 
             <button
               type="button"
+              onClick={() => setShowArcBalance((v) => !v)}
+              aria-pressed={showArcBalance}
+              title="Toggle Motion Arc trajectory trail and Center-of-Mass (CoM) floor balance dot"
+              className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                showArcBalance
+                  ? 'bg-sky-600 text-white border-sky-500'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700 hover:text-white'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]'
+              }`}
+            >
+              Arc &amp; CoM
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFlipStageH((v) => !v)}
+              aria-pressed={flipStageH}
+              title="Flip stage horizontally to spot silhouette asymmetry (H)"
+              className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                flipStageH
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700 hover:text-white'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]'
+              }`}
+            >
+              Flip H
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setGhostGrease((v) => !v)}
+              aria-pressed={ghostGrease}
+              title="Show adjacent-frame grease pencil sketches (±2 frames) at low opacity"
+              className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                ghostGrease
+                  ? darkMode
+                    ? 'bg-rose-950/70 border-rose-500/60 text-rose-200'
+                    : 'bg-rose-50 border-rose-300 text-rose-800'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+              }`}
+            >
+              Hold ±2f
+            </button>
+
+            <button
+              type="button"
               onClick={() => setQuadView((v) => !v)}
               aria-pressed={quadView}
               title="Show all four pipeline stages at once, synced to the current frame"
@@ -2160,7 +2292,10 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           {/* VIEW 1: Video + Skeleton (Simulated Webcam Frame + Orange/White Body & Hand Landmarks) */}
           {!quadView && viewStage === 'video' && (
             <div className="w-full h-full relative bg-[#141923] flex items-center justify-center p-4 pt-12 pb-11 overflow-hidden">
-              <div className="relative w-full max-w-[760px] aspect-video rounded-xl overflow-hidden border border-white/12 bg-gradient-to-b from-[#1e2636] via-[#171d29] to-[#11151f] shadow-sm">
+              <div
+                style={flipStageH ? { transform: 'scaleX(-1)' } : undefined}
+                className="relative w-full max-w-[760px] aspect-video rounded-xl overflow-hidden border border-white/12 bg-gradient-to-b from-[#1e2636] via-[#171d29] to-[#11151f] shadow-sm transition-transform"
+              >
                 {/* Subtle studio room backdrop geometry */}
                 <svg
                   viewBox="0 0 400 290"
@@ -2196,6 +2331,37 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
 
                   {/* Onion-skin ghosts: previous frames in rose, next frames in emerald */}
                   {renderOnionGhosts()}
+
+                  {/* Motion Arc Trajectory Trail & Center-of-Mass (CoM) Floor Dot */}
+                  {showArcBalance && motionArcPoints.wristPath && (
+                    <g pointerEvents="none">
+                      <polyline
+                        points={motionArcPoints.wristPath}
+                        fill="none"
+                        stroke="#38bdf8"
+                        strokeWidth="2"
+                        strokeDasharray="3 3"
+                        opacity="0.85"
+                      />
+                      <polyline
+                        points={motionArcPoints.pelvisPath}
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth="1.5"
+                        opacity="0.7"
+                      />
+                      <line
+                        x1={skeleton.pelvis.x}
+                        y1={skeleton.pelvis.y}
+                        x2={skeleton.pelvis.x}
+                        y2="264"
+                        stroke="#f59e0b"
+                        strokeWidth="1.4"
+                        strokeDasharray="2 2"
+                      />
+                      <circle cx={skeleton.pelvis.x} cy="264" r="4.5" fill="#f59e0b" stroke="#fff" strokeWidth="1.2" />
+                    </g>
+                  )}
 
                   {/* Crisp White Body Bones */}
                   <g stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -2270,7 +2436,8 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             <div className="w-full h-full relative bg-[#f4f6f9] dark:bg-slate-950 flex items-center justify-center overflow-hidden">
               <svg
                 viewBox="0 0 640 360"
-                className="w-full h-full max-w-[820px]"
+                style={flipStageH ? { transform: 'scaleX(-1)' } : undefined}
+                className="w-full h-full max-w-[820px] transition-transform"
                 aria-label="3D Stickman skeleton over perspective grid"
               >
                 {/* Perspective floor grid */}
@@ -2893,6 +3060,27 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               sketchOn ? 'cursor-crosshair' : 'pointer-events-none'
             }`}
           >
+            {/* Ghosted adjacent-frame grease pencil strokes (Hold ±2f) */}
+            {ghostGrease &&
+              [-2, -1, 1, 2].map((offset) => {
+                const f = currentFrame + offset;
+                const list = greaseHistory.state[f];
+                if (!list || list.length === 0) return null;
+                return list.map((stroke) => (
+                  <polyline
+                    key={`ghost-${f}-${stroke.id}`}
+                    points={stroke.points.map((p) => `${p.x},${p.y}`).join(' ')}
+                    fill="none"
+                    stroke={offset < 0 ? '#fb7185' : '#34d399'}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                    opacity={Math.abs(offset) === 1 ? '0.35' : '0.18'}
+                  />
+                ));
+              })}
+
             {(greaseHistory.state[currentFrame] ?? []).map((stroke) => (
               <polyline
                 key={stroke.id}
@@ -2918,6 +3106,20 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               />
             )}
           </svg>
+
+          {/* Live Flash Badge when Playhead passes a Gameplay Notify Event */}
+          {activeFrameNotifies.length > 0 && (
+            <div className="absolute top-12 right-3 z-[26] flex flex-col items-end gap-1 pointer-events-none">
+              {activeFrameNotifies.map((n) => (
+                <span
+                  key={`flash-${n.id}`}
+                  className="px-2.5 py-1 rounded-full bg-indigo-600/95 text-white text-[11px] font-bold shadow-lg border border-white/25"
+                >
+                  ⚡ {n.kind}: {n.label} (f{n.frame})
+                </span>
+              ))}
+            </div>
+          )}
 
           {/* Brief loop-seam visual indicator */}
           {seamFlash && (
@@ -2954,6 +3156,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           height={timelineHeight}
           minHeight={148}
           maxHeight={420}
+          defaultSize={256}
           onResize={setTimelineHeight}
           darkMode={darkMode}
           ariaLabel="Resize 3D viewport and animation timeline"
@@ -3514,6 +3717,26 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                 </div>
               )}
 
+              {/* Keyframe Bookmarks (M) diamond markers */}
+              {bookmarkedFrames.map((bf) => {
+                const pct = ((bf - 1) / Math.max(1, totalFrames - 1)) * 100;
+                return (
+                  <button
+                    key={`bm-${bf}`}
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsPlaying(false);
+                      setCurrentFrame(bf);
+                    }}
+                    style={{ left: `${pct}%` }}
+                    title={`Bookmark at F${bf} (press M to toggle)`}
+                    className="absolute -top-2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-amber-400 border border-amber-900 shadow-xs cursor-pointer z-30 hover:scale-125 transition-transform"
+                  />
+                );
+              })}
+
               {/* Playhead Needle + Draggable Scrubber Handle */}
               <div
                 style={{ left: `${playheadPct}%` }}
@@ -3543,6 +3766,114 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                   }`}
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Animation Event / Notify Track + Keyframe Bookmarks Bar */}
+          <div
+            className={`shrink-0 rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap ${
+              darkMode ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-[#e5e7eb]'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              <span className={`text-[10.5px] font-semibold uppercase tracking-wide ${mutedCls}`}>
+                Events @ F{currentFrame}:
+              </span>
+              {(['SFX', 'VFX', 'Hitbox', 'Shake', 'Footstep'] as const).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => addAnimNotifyAtFrame(kind, currentFrame)}
+                  title={`Pin ${kind} notify on Frame ${currentFrame}`}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                    darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-indigo-600 hover:text-white'
+                      : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#111827] hover:text-white'
+                  }`}
+                >
+                  + {kind}
+                </button>
+              ))}
+              {animNotifies.map((n) => (
+                <span
+                  key={n.id}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium border ${
+                    Math.abs(n.frame - currentFrame) <= 1
+                      ? 'bg-indigo-600 border-indigo-400 text-white'
+                      : darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200'
+                      : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setCurrentFrame(n.frame);
+                    }}
+                    className="cursor-pointer hover:underline tabular-nums"
+                  >
+                    f{n.frame}·{n.kind}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnimNotifies((prev) => prev.filter((x) => x.id !== n.id))}
+                    aria-label={`Remove ${n.kind} at frame ${n.frame}`}
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const prevMark = [...bookmarkedFrames].reverse().find((f) => f < currentFrame);
+                  if (prevMark !== undefined) {
+                    setIsPlaying(false);
+                    setCurrentFrame(prevMark);
+                  }
+                }}
+                disabled={!bookmarkedFrames.some((f) => f < currentFrame)}
+                className={`px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer disabled:opacity-35 ${
+                  darkMode ? 'border-slate-700 text-slate-300' : 'border-[#e5e7eb] text-[#4b5563]'
+                }`}
+              >
+                ‹ Mark
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFrameBookmark(currentFrame)}
+                title="Bookmark current frame (M)"
+                className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                  bookmarkedFrames.includes(currentFrame)
+                    ? 'bg-amber-400 border-amber-500 text-slate-950'
+                    : darkMode
+                    ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6]'
+                }`}
+              >
+                ◆ Mark (M)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextMark = bookmarkedFrames.find((f) => f > currentFrame);
+                  if (nextMark !== undefined) {
+                    setIsPlaying(false);
+                    setCurrentFrame(nextMark);
+                  }
+                }}
+                disabled={!bookmarkedFrames.some((f) => f > currentFrame)}
+                className={`px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer disabled:opacity-35 ${
+                  darkMode ? 'border-slate-700 text-slate-300' : 'border-[#e5e7eb] text-[#4b5563]'
+                }`}
+              >
+                Mark ›
+              </button>
             </div>
           </div>
 
@@ -3621,6 +3952,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
         width={rightRailWidth}
         minWidth={300}
         maxWidth={520}
+        defaultSize={380}
         onResize={setRightRailWidth}
         darkMode={darkMode}
         ariaLabel="Resize Mocap & Moves panel"
@@ -3671,8 +4003,8 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               {(
                 [
                   { id: 'body', label: 'Body' },
-                  { id: 'face-gnm', label: 'Face (GNM)' },
-                  { id: 'video-rig', label: 'Video → 3D' },
+                  { id: 'face-gnm', label: 'Face & Body (GNM)' },
+                  { id: 'video-rig', label: 'Video → 3D (video2rig)' },
                 ] as const
               ).map((src) => (
                 <button
@@ -3897,7 +4229,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               <div className="p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-semibold truncate">
-                    Face · Google GNM (68 shapes)
+                    Face &amp; Body · Google GNM (Apache-2.0)
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold shrink-0 ${
@@ -3910,9 +4242,9 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                   </span>
                 </div>
                 <p className={`text-[11px] leading-snug ${mutedCls}`}>
-                  Record 5 seconds of your face on webcam — Google GNM turns it into 68 facial
-                  expressions (eyebrows, eyes, jaw, lips, tongue) for any 3D character head, even
-                  stylized or cartoon rigs.
+                  Record 5 seconds on webcam — Google GNM turns it into 68 OpenXR facial expressions
+                  and full 88-joint body motion (Apache-2.0, commercial-safe) for any 3D character,
+                  even stylized or cartoon rigs.
                 </p>
                 <button
                   type="button"
@@ -3943,7 +4275,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               <div className="p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-semibold truncate">
-                    AI Video → 3D Rig (Kling 4.5)
+                    Video → 3D Rig (video2rig · DINOv2)
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold shrink-0 ${
@@ -3956,9 +4288,9 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                   </span>
                 </div>
                 <p className={`text-[11px] leading-snug ${mutedCls}`}>
-                  For creatures, dragons, spiders, or wild stunts you cannot film at your desk:
-                  render 2 camera angles side-by-side, animate in Kling 4.5, and fit the motion
-                  straight to your 3D rig (90% silhouette match).
+                  For stunts or creatures you cannot film at your desk: generate a clip in Seedance,
+                  Kling 4.5, Muse Video 2, or Veo, then extract clean Blender motion curves straight
+                  onto your 3D rig with video2rig (DINOv2).
                 </p>
                 <button
                   type="button"
