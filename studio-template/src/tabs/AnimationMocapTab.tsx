@@ -1,28 +1,35 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
   ChevronDown,
   ChevronUp,
   Compass,
+  Eraser,
   PanelRightClose,
   PanelRightOpen,
   Pause,
+  Pencil,
   Play,
   Plus,
+  Redo2,
   Scissors,
   Search,
   SkipBack,
   SkipForward,
   Square,
+  Undo2,
   Video,
   X,
 } from 'lucide-react';
-import type { GameId, GameProjectMeta } from '../types/studio';
+import type { GameId, GameProjectMeta, ReviewQueueAction } from '../types/studio';
 import type { StudioTab } from '../components/TopBar';
 import type { AttachedMedia } from '../components/FloatingPromptBox';
 import { InteractiveGlbStage } from '../components/InteractiveGlbStage';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { isEditableTarget, useStudioHistory } from '../hooks/useStudioHistory';
+import { StudioContextMenu, useContextMenu } from '../components/StudioContextMenu';
+import type { ContextMenuItem } from '../components/StudioContextMenu';
 
 type AddToReviewQueueFn = (entry: {
   targetId?: string;
@@ -30,7 +37,7 @@ type AddToReviewQueueFn = (entry: {
   tab: StudioTab;
   note: string;
   attachments: AttachedMedia[];
-  action: 'note' | 'revert';
+  action: ReviewQueueAction;
 }) => void;
 
 interface AnimationMocapTabProps {
@@ -38,12 +45,20 @@ interface AnimationMocapTabProps {
   activeProject: GameProjectMeta;
   darkMode: boolean;
   onAddToReviewQueue: AddToReviewQueueFn;
+  onTriggerUndoToast?: (message: string, undo: () => void) => void;
 }
 
 type MocapViewStage = 'video' | 'stickman' | 'mannequin' | 'game';
 type CompareMode = 'new' | 'today' | 'both';
 type CameraPreset = 'Game' | 'Side' | 'Front' | 'Orbit';
-type SpeedPreset = '1x' | '0.5x' | '0.25x' | '1/8x';
+type SpeedPreset = '1.5x' | '1x' | '0.5x' | '0.25x' | '1/8x';
+type PlaybackFps = 60 | 30 | 18 | 12;
+type HandPose = 'Relaxed' | 'Fist' | 'Holding Prop';
+
+interface GreaseStroke {
+  id: string;
+  points: JointPt[];
+}
 type OverlayMode = 'Normal' | 'Clay' | 'Motion Ghost' | 'Hit Zones';
 type MotionStyle = 'Natural' | 'Snappy' | 'Anime';
 type SpaceHoopsChar = 'mech' | 'guard';
@@ -739,6 +754,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
   activeGame,
   darkMode,
   onAddToReviewQueue,
+  onTriggerUndoToast,
 }) => {
   const moves = activeGame === 'space-hoops' ? SPACE_HOOPS_MOVES : LAST_LANTERN_MOVES;
   const initialCuts =
@@ -794,6 +810,89 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
   const [emptyDraft, setEmptyDraft] = useState<string>('');
   const [queuedNotice, setQueuedNotice] = useState<boolean>(false);
 
+  // Playback: real FPS cadence, A-B loop, seam check
+  const [playbackFps, setPlaybackFps] = useState<PlaybackFps>(30);
+  const [loopStart, setLoopStart] = useState<number | null>(null);
+  const [loopEnd, setLoopEnd] = useState<number | null>(null);
+  const [seamFlash, setSeamFlash] = useState<boolean>(false);
+  const frameRef = useRef<number>(14);
+  const seamTimerRef = useRef<number | null>(null);
+
+  // Approved moves (green badge in header & checklist)
+  const [approvedMoves, setApprovedMoves] = useState<Record<string, boolean>>({});
+
+  // Frame-anchored grease pencil sketching (undoable)
+  const greaseHistory = useStudioHistory<Record<number, GreaseStroke[]>>({}, {
+    scopeId: 'anim-grease-pencil',
+  });
+  const [sketchOn, setSketchOn] = useState<boolean>(false);
+  const [drawingPoints, setDrawingPoints] = useState<JointPt[] | null>(null);
+  const drawingFrameRef = useRef<number | null>(null);
+
+  // Onion skinning + quad view + hand pose
+  const [onionSkin, setOnionSkin] = useState<number>(0);
+  const [quadView, setQuadView] = useState<boolean>(false);
+  const [handPose, setHandPose] = useState<HandPose>('Relaxed');
+
+  // Context menus: checklist items + timeline track
+  const moveMenu = useContextMenu<string>();
+  const timelineMenu = useContextMenu<number>();
+
+  // Direction prompt editor (R key focuses this)
+  const directionBoxRef = useRef<HTMLDivElement | null>(null);
+
+  // Real webcam capture with honest fallback + dropped clip preview
+  const webcamStreamRef = useRef<MediaStream | null>(null);
+  const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const droppedUrlRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [hasLiveCamera, setHasLiveCamera] = useState<boolean>(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [droppedClipUrl, setDroppedClipUrl] = useState<string | null>(null);
+  const [droppedClipName, setDroppedClipName] = useState<string | null>(null);
+  const [clipDragOver, setClipDragOver] = useState<boolean>(false);
+
+  const stopLiveCamera = useCallback(() => {
+    if (webcamStreamRef.current) {
+      webcamStreamRef.current.getTracks().forEach((t) => t.stop());
+      webcamStreamRef.current = null;
+    }
+    if (webcamVideoRef.current) {
+      webcamVideoRef.current.srcObject = null;
+    }
+    setHasLiveCamera(false);
+  }, []);
+
+  const revokeDroppedClip = useCallback(() => {
+    if (droppedUrlRef.current) {
+      URL.revokeObjectURL(droppedUrlRef.current);
+      droppedUrlRef.current = null;
+    }
+    setDroppedClipUrl(null);
+    setDroppedClipName(null);
+  }, []);
+
+  // Always stop camera tracks and revoke dropped-clip URLs on unmount.
+  useEffect(() => {
+    return () => {
+      if (webcamStreamRef.current) {
+        webcamStreamRef.current.getTracks().forEach((t) => t.stop());
+        webcamStreamRef.current = null;
+      }
+      if (droppedUrlRef.current) {
+        URL.revokeObjectURL(droppedUrlRef.current);
+        droppedUrlRef.current = null;
+      }
+      if (seamTimerRef.current) {
+        window.clearTimeout(seamTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    frameRef.current = currentFrame;
+  }, [currentFrame]);
+
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rangeCounterRef = useRef<number>(1);
   const [dragState, setDragState] = useState<{
@@ -822,31 +921,23 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
     setStageReady(activeGame === 'last-lantern');
     setQueuedNotice(false);
     setShowHandCheckTip(false);
-  }, [activeGame]);
+    setLoopStart(null);
+    setLoopEnd(null);
+    setSeamFlash(false);
+    setSketchOn(false);
+    setDrawingPoints(null);
+    setOnionSkin(0);
+    setQuadView(false);
+    setHandPose('Relaxed');
+    setCameraError(null);
+    setClipDragOver(false);
+    greaseHistory.reset({});
+    stopLiveCamera();
+    revokeDroppedClip();
+  }, [activeGame, stopLiveCamera, revokeDroppedClip]);
 
-  // Spacebar shortcut for Play / Pause (when not typing in an input/textarea)
-  useEffect(() => {
-    const isEditable = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      const tag = target.tagName.toLowerCase();
-      return (
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        tag === 'button' ||
-        target.isContentEditable
-      );
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.code === 'Space' || e.key === ' ') && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isEditable(e.target)) return;
-        e.preventDefault();
-        setIsPlaying((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  // Unified keyboard shortcuts live just before the render return (they need
+  // the filtered move list). This placeholder keeps the old location empty.
 
   // Ensure non-GLB views report ready immediately
   useEffect(() => {
@@ -858,13 +949,31 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
   useEffect(() => {
     if (!isPlaying) return;
     const speedFactor =
-      speed === '1x' ? 1 : speed === '0.5x' ? 0.5 : speed === '0.25x' ? 0.25 : 0.125;
-    const intervalMs = Math.round(1000 / (30 * speedFactor));
+      speed === '1.5x'
+        ? 1.5
+        : speed === '1x'
+          ? 1
+          : speed === '0.5x'
+            ? 0.5
+            : speed === '0.25x'
+              ? 0.25
+              : 0.125;
+    const intervalMs = Math.max(16, Math.round(1000 / (playbackFps * speedFactor)));
     const id = window.setInterval(() => {
-      setCurrentFrame((f) => (f >= totalFrames ? 1 : f + 1));
-    }, Math.max(intervalMs, 33));
+      const end = loopEnd ?? totalFrames;
+      const start = loopStart ?? 1;
+      const cur = frameRef.current;
+      if (cur >= end) {
+        setCurrentFrame(start);
+        if (seamTimerRef.current) window.clearTimeout(seamTimerRef.current);
+        setSeamFlash(true);
+        seamTimerRef.current = window.setTimeout(() => setSeamFlash(false), 1400);
+      } else {
+        setCurrentFrame(cur + 1);
+      }
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [isPlaying, speed, totalFrames]);
+  }, [isPlaying, speed, totalFrames, playbackFps, loopStart, loopEnd]);
 
   useEffect(() => {
     if (recordState === 'countdown') {
@@ -891,12 +1000,59 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
     [moves, selectedMoveId]
   );
 
-  const handleToggleRecord = () => {
+  const startLiveCamera = async (): Promise<boolean> => {
+    setCameraError(null);
+    try {
+      const mediaDevices = navigator.mediaDevices;
+      if (!mediaDevices?.getUserMedia) {
+        throw new Error('Camera is not available in this browser.');
+      }
+      const stream = await mediaDevices.getUserMedia({ video: true });
+      webcamStreamRef.current = stream;
+      setHasLiveCamera(true);
+      const videoEl = webcamVideoRef.current;
+      if (videoEl) {
+        videoEl.srcObject = stream;
+        try {
+          await videoEl.play();
+        } catch {
+          // Preview element is muted/autoplay; a rejected play() just means
+          // the frame appears on the next user interaction.
+        }
+      }
+      return true;
+    } catch {
+      stopLiveCamera();
+      setCameraError('Camera unavailable or busy (e.g. used by another app).');
+      return false;
+    }
+  };
+
+  const applyDroppedClip = (file: File | null | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      setCameraError('That file is not a video. Please drop a short MP4 or WebM clip.');
+      return;
+    }
+    if (droppedUrlRef.current) {
+      URL.revokeObjectURL(droppedUrlRef.current);
+    }
+    const url = URL.createObjectURL(file);
+    droppedUrlRef.current = url;
+    setDroppedClipUrl(url);
+    setDroppedClipName(file.name);
+    setCameraError(null);
+  };
+
+  const handleToggleRecord = async () => {
     if (recordState === 'idle') {
       setTakeSavedNotice(null);
       setCountdownVal(3);
+      const cameraOk = await startLiveCamera();
+      if (!cameraOk) return;
       setRecordState('countdown');
     } else {
+      stopLiveCamera();
       const durationSec = Math.max(1.2, recordSec > 0 ? recordSec : 2.2).toFixed(1);
       const nextSeconds = Math.min(59, 44 + autoCuts.length * 4);
       const newCut: AutoCutItem = {
@@ -1193,6 +1349,22 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
         }
       : null;
 
+  const annotatedFrames = useMemo(
+    () =>
+      Object.entries(greaseHistory.state)
+        .filter(([, strokes]) => strokes.length > 0)
+        .map(([frame]) => Number(frame))
+        .sort((a, b) => a - b),
+    [greaseHistory.state]
+  );
+
+  const greaseNote =
+    annotatedFrames.length > 0
+      ? ` Sketch notes drawn on ${annotatedFrames.length} frame${annotatedFrames.length === 1 ? '' : 's'}: ${annotatedFrames
+          .map((f) => formatFrameCode(f))
+          .join(', ')}.`
+      : '';
+
   const handleQueuePrompt = () => {
     const clean = serializedDirection;
     if (!clean) return;
@@ -1207,7 +1379,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
       targetId: `${activeGame}-anim-${activeMove.id}-f${currentFrame}`,
       targetName: `${activeMove.label} · ${rangeSummary}`,
       tab: 'anim-mocap',
-      note: `[${activeMove.label} · ${rangeSummary} · ${trimSummary} · ${motionStyle} · ${cameraPreset} cam] ${clean}`,
+      note: `[${activeMove.label} · ${rangeSummary} · ${trimSummary} · ${motionStyle} · ${cameraPreset} cam · Hand: ${handPose}] ${clean}${greaseNote}`,
       attachments:
         activeGame === 'last-lantern'
           ? [{ name: 'walk-cycle.webp', previewUrl: '/assets/last-lantern/walk-cycle.webp' }]
@@ -1242,6 +1414,35 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
 
   const renderHandLandmarks = (wrist: JointPt, isRight: boolean, highlightAmber: boolean) => {
     const dir = isRight ? 1 : -1;
+    const highlight = highlightAmber && (
+      <circle
+        cx={wrist.x}
+        cy={wrist.y}
+        r="16"
+        fill="rgba(245, 158, 11, 0.16)"
+        stroke="#f59e0b"
+        strokeWidth="1.5"
+        strokeDasharray="3 3"
+      />
+    );
+    // Fist: fingers curled into a tight cluster at the wrist.
+    if (handPose === 'Fist') {
+      return (
+        <g>
+          {highlight}
+          <circle
+            cx={wrist.x + dir * 3}
+            cy={wrist.y - 2}
+            r="6.5"
+            fill={highlightAmber ? '#f59e0b' : '#fb923c'}
+            stroke="#ffffff"
+            strokeWidth="1.4"
+          />
+          <circle cx={wrist.x + dir * 3} cy={wrist.y - 2} r="2.4" fill="#ffffff" />
+        </g>
+      );
+    }
+    const curl = handPose === 'Holding Prop' ? 0.5 : 1;
     const fingers = [
       { dx: dir * 8, dy: -10 },
       { dx: dir * 13, dy: -6 },
@@ -1251,36 +1452,49 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
     ];
     return (
       <g>
-        {highlightAmber && (
-          <circle
-            cx={wrist.x}
-            cy={wrist.y}
-            r="16"
-            fill="rgba(245, 158, 11, 0.16)"
-            stroke="#f59e0b"
-            strokeWidth="1.5"
-            strokeDasharray="3 3"
-          />
-        )}
+        {highlight}
         {fingers.map((f, idx) => (
           <g key={idx}>
             <line
               x1={wrist.x}
               y1={wrist.y}
-              x2={wrist.x + f.dx}
-              y2={wrist.y + f.dy}
+              x2={wrist.x + f.dx * curl}
+              y2={wrist.y + f.dy * curl}
               stroke={highlightAmber ? '#fbbf24' : '#ffffff'}
               strokeWidth="1.4"
               strokeLinecap="round"
             />
             <circle
-              cx={wrist.x + f.dx}
-              cy={wrist.y + f.dy}
+              cx={wrist.x + f.dx * curl}
+              cy={wrist.y + f.dy * curl}
               r="1.9"
               fill={highlightAmber ? '#f59e0b' : '#fb923c'}
             />
           </g>
         ))}
+        {handPose === 'Holding Prop' && isRight && (
+          <g>
+            <circle
+              cx={wrist.x + dir * 13}
+              cy={wrist.y - 9}
+              r="6"
+              fill="#f59e0b"
+              stroke="#ffffff"
+              strokeWidth="1.5"
+            />
+            <text
+              x={wrist.x + dir * 13}
+              y={wrist.y - 6.5}
+              textAnchor="middle"
+              fontSize="7"
+              fontWeight="700"
+              fill="#ffffff"
+              fontFamily="Inter, sans-serif"
+            >
+              PROP
+            </text>
+          </g>
+        )}
       </g>
     );
   };
@@ -1310,6 +1524,436 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
       return true;
     });
   }, [moves, moveSearch, moveFilterMode, moveGroupFilter]);
+
+  // ---- Loop / seek helpers -------------------------------------------------
+  const hasActiveLoop = loopStart !== null && loopEnd !== null && loopEnd >= loopStart;
+
+  const wrapStepFrame = (fromFrame: number, delta: number): number => {
+    const lo = hasActiveLoop ? (loopStart as number) : 1;
+    const hi = hasActiveLoop ? (loopEnd as number) : totalFrames;
+    const span = Math.max(1, hi - lo + 1);
+    const clamped = Math.max(lo, Math.min(hi, fromFrame));
+    return lo + (((clamped - lo + delta) % span) + span) % span;
+  };
+
+  const wrapFrameInRange = (frame: number): number => {
+    const lo = 1;
+    const span = Math.max(1, totalFrames);
+    return lo + (((frame - lo) % span) + span) % span;
+  };
+
+  const clearLoop = () => {
+    setLoopStart(null);
+    setLoopEnd(null);
+  };
+
+  const setLoopStartAt = (frame: number) => {
+    setLoopStart(frame);
+    if (loopEnd !== null && loopEnd < frame) setLoopEnd(null);
+  };
+
+  const setLoopEndAt = (frame: number) => {
+    setLoopEnd(frame);
+    if (loopStart !== null && loopStart > frame) setLoopStart(null);
+  };
+
+  const flashSeam = () => {
+    if (seamTimerRef.current) window.clearTimeout(seamTimerRef.current);
+    setSeamFlash(true);
+    seamTimerRef.current = window.setTimeout(() => setSeamFlash(false), 1600);
+  };
+
+  const handleCheckLoopSeam = () => {
+    const end = loopEnd ?? totalFrames;
+    setCurrentFrame(Math.max(1, end - 6));
+    flashSeam();
+    setIsPlaying(true);
+  };
+
+  const focusDirectionEditor = () => {
+    const box = directionBoxRef.current;
+    if (!box) return;
+    const editable =
+      box.querySelector<HTMLElement>('[contenteditable="true"], [contenteditable=""]') ??
+      box.querySelector<HTMLElement>('input, textarea');
+    if (!editable) return;
+    editable.focus();
+    if (editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement) {
+      const len = editable.value.length;
+      editable.setSelectionRange(len, len);
+    } else {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editable);
+      range.collapse(false);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+  };
+
+  // ---- Approve / queue helpers --------------------------------------------
+  const approveMoveById = (moveId: string) => {
+    const move = moves.find((m) => m.id === moveId) ?? activeMove;
+    setSelectedMoveId(move.id);
+    const prevApproved = approvedMoves;
+    const wasApproved = Boolean(prevApproved[move.id]);
+    setApprovedMoves((prev) => ({ ...prev, [move.id]: !wasApproved }));
+    if (!wasApproved) {
+      onTriggerUndoToast?.(`Approved ${move.label}`, () => setApprovedMoves(prevApproved));
+    }
+  };
+
+  const queueRevertForMove = (move: MoveItem) => {
+    onAddToReviewQueue({
+      targetId: `${activeGame}-anim-${move.id}`,
+      targetName: `${move.label} · revert`,
+      tab: 'anim-mocap',
+      note: `Please revert ${move.label} to the previous approved version. Hand pose: ${handPose}.${greaseNote}`,
+      attachments: [],
+      action: 'revert',
+    });
+    setQueuedNotice(true);
+    window.setTimeout(() => setQueuedNotice(false), 2200);
+  };
+
+  // ---- Grease pencil helpers ----------------------------------------------
+  const clearGreaseOnFrame = (frame: number) => {
+    greaseHistory.commit((prev) => {
+      if (!prev[frame] || prev[frame].length === 0) return prev;
+      const next = { ...prev };
+      delete next[frame];
+      return next;
+    }, 'Clear sketch on frame');
+  };
+
+  const sketchPointerToPct = (clientX: number, clientY: number, el: Element): JointPt => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { x: 50, y: 50 };
+    return {
+      x: Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)),
+      y: Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100)),
+    };
+  };
+
+  const handleSketchPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!sketchOn || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drawingFrameRef.current = currentFrame;
+    setDrawingPoints([sketchPointerToPct(e.clientX, e.clientY, e.currentTarget)]);
+  };
+
+  const handleSketchPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!sketchOn || !drawingPoints) return;
+    const pt = sketchPointerToPct(e.clientX, e.clientY, e.currentTarget);
+    setDrawingPoints((prev) => (prev ? [...prev, pt] : [pt]));
+  };
+
+  const handleSketchPointerUp = () => {
+    if (!drawingPoints || drawingPoints.length === 0) {
+      setDrawingPoints(null);
+      drawingFrameRef.current = null;
+      return;
+    }
+    const strokeFrame = drawingFrameRef.current ?? currentFrame;
+    const stroke: GreaseStroke = {
+      id: `stroke-${Date.now()}-${Math.round(Math.random() * 100000)}`,
+      points: drawingPoints,
+    };
+    greaseHistory.commit((prev) => {
+      const existing = prev[strokeFrame] ?? [];
+      return { ...prev, [strokeFrame]: [...existing, stroke] };
+    }, 'Sketch stroke');
+    setDrawingPoints(null);
+    drawingFrameRef.current = null;
+  };
+
+  const markRangeAroundFrame = (frame: number) => {
+    const start = Math.max(1, Math.min(totalFrames - 4, frame - 2));
+    addRange(start, start + 4);
+  };
+
+  const effectiveOnionFrames = onionSkin > 0 ? onionSkin : overlay === 'Motion Ghost' ? 1 : 0;
+
+  const renderGhostSkeleton = (pose: SkeletonPose, stroke: string, opacity: number) => (
+    <g
+      stroke={stroke}
+      strokeWidth="2.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+      opacity={opacity}
+    >
+      <line x1={pose.head.x} y1={pose.head.y} x2={pose.neck.x} y2={pose.neck.y} />
+      <line x1={pose.neck.x} y1={pose.neck.y} x2={pose.pelvis.x} y2={pose.pelvis.y} />
+      <line x1={pose.lShoulder.x} y1={pose.lShoulder.y} x2={pose.rShoulder.x} y2={pose.rShoulder.y} />
+      <line x1={pose.lShoulder.x} y1={pose.lShoulder.y} x2={pose.lElbow.x} y2={pose.lElbow.y} />
+      <line x1={pose.lElbow.x} y1={pose.lElbow.y} x2={pose.lWrist.x} y2={pose.lWrist.y} />
+      <line x1={pose.rShoulder.x} y1={pose.rShoulder.y} x2={pose.rElbow.x} y2={pose.rElbow.y} />
+      <line x1={pose.rElbow.x} y1={pose.rElbow.y} x2={pose.rWrist.x} y2={pose.rWrist.y} />
+      <line x1={pose.lHip.x} y1={pose.lHip.y} x2={pose.rHip.x} y2={pose.rHip.y} />
+      <line x1={pose.lHip.x} y1={pose.lHip.y} x2={pose.lKnee.x} y2={pose.lKnee.y} />
+      <line x1={pose.lKnee.x} y1={pose.lKnee.y} x2={pose.lAnkle.x} y2={pose.lAnkle.y} />
+      <line x1={pose.rHip.x} y1={pose.rHip.y} x2={pose.rKnee.x} y2={pose.rKnee.y} />
+      <line x1={pose.rKnee.x} y1={pose.rKnee.y} x2={pose.rAnkle.x} y2={pose.rAnkle.y} />
+      <circle cx={pose.head.x} cy={pose.head.y} r="7" fill={stroke} stroke="none" opacity="0.7" />
+    </g>
+  );
+
+  const renderOnionGhosts = () =>
+    effectiveOnionFrames <= 0
+      ? null
+      : Array.from({ length: effectiveOnionFrames }, (_, i) => {
+          const step = i + 1;
+          const opacity = 0.45 - i * 0.1;
+          const prevPose = computeSkeletonPose(
+            activeMove.pose,
+            wrapFrameInRange(currentFrame - step),
+            totalFrames,
+            mirrorLR,
+            motionStyle,
+            inPlace,
+            firmFeet
+          );
+          const nextPose = computeSkeletonPose(
+            activeMove.pose,
+            wrapFrameInRange(currentFrame + step),
+            totalFrames,
+            mirrorLR,
+            motionStyle,
+            inPlace,
+            firmFeet
+          );
+          return (
+            <React.Fragment key={`onion-${step}`}>
+              {renderGhostSkeleton(prevPose, '#f43f5e', opacity)}
+              {renderGhostSkeleton(nextPose, '#10b981', opacity)}
+            </React.Fragment>
+          );
+        });
+
+  const renderMiniSkeleton = (pose: SkeletonPose) => (
+    <svg viewBox="0 0 400 290" className="w-full h-full" aria-hidden="true">
+      <rect x="0" y="0" width="400" height="232" fill={darkMode ? '#0f172a' : '#e5e7eb'} />
+      <polygon points="0,232 400,232 400,290 0,290" fill={darkMode ? '#020617' : '#d1d5db'} />
+      <g
+        stroke={darkMode ? '#f8fafc' : '#111827'}
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      >
+        <line x1={pose.head.x} y1={pose.head.y} x2={pose.neck.x} y2={pose.neck.y} />
+        <line x1={pose.neck.x} y1={pose.neck.y} x2={pose.pelvis.x} y2={pose.pelvis.y} />
+        <line x1={pose.lShoulder.x} y1={pose.lShoulder.y} x2={pose.rShoulder.x} y2={pose.rShoulder.y} />
+        <line x1={pose.lShoulder.x} y1={pose.lShoulder.y} x2={pose.lElbow.x} y2={pose.lElbow.y} />
+        <line x1={pose.lElbow.x} y1={pose.lElbow.y} x2={pose.lWrist.x} y2={pose.lWrist.y} />
+        <line x1={pose.rShoulder.x} y1={pose.rShoulder.y} x2={pose.rElbow.x} y2={pose.rElbow.y} />
+        <line x1={pose.rElbow.x} y1={pose.rElbow.y} x2={pose.rWrist.x} y2={pose.rWrist.y} />
+        <line x1={pose.lHip.x} y1={pose.lHip.y} x2={pose.rHip.x} y2={pose.rHip.y} />
+        <line x1={pose.lHip.x} y1={pose.lHip.y} x2={pose.lKnee.x} y2={pose.lKnee.y} />
+        <line x1={pose.lKnee.x} y1={pose.lKnee.y} x2={pose.lAnkle.x} y2={pose.lAnkle.y} />
+        <line x1={pose.rHip.x} y1={pose.rHip.y} x2={pose.rKnee.x} y2={pose.rKnee.y} />
+        <line x1={pose.rKnee.x} y1={pose.rKnee.y} x2={pose.rAnkle.x} y2={pose.rAnkle.y} />
+      </g>
+      <circle cx={pose.head.x} cy={pose.head.y} r="9" fill={darkMode ? '#f8fafc' : '#111827'} />
+    </svg>
+  );
+
+  // ---- Unified keyboard handler --------------------------------------------
+  // Arrows step frames here, so this tab deliberately does not hand arrow
+  // keys to any review-triage shortcut handler.
+  useEffect(() => {
+    const speedOrder: SpeedPreset[] = ['1/8x', '0.25x', '0.5x', '1x', '1.5x'];
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return;
+
+      const isSpace = e.code === 'Space' || e.key === ' ';
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      if (isSpace && targetEl && targetEl.tagName.toLowerCase() === 'button') return;
+
+      const key = e.key;
+      const lower = key.length === 1 ? key.toLowerCase() : key;
+
+      if (isSpace || lower === 'k') {
+        if (e.repeat) return;
+        e.preventDefault();
+        setIsPlaying((v) => !v);
+        return;
+      }
+
+      if (lower === 'j' || lower === 'l') {
+        e.preventDefault();
+        setSpeed((prev) => {
+          const idx = speedOrder.indexOf(prev);
+          const nextIdx =
+            lower === 'j'
+              ? Math.max(0, idx - 1)
+              : Math.min(speedOrder.length - 1, idx + 1);
+          return speedOrder[nextIdx];
+        });
+        setIsPlaying(true);
+        return;
+      }
+
+      if (key === ',' || key === '.' || key === 'ArrowLeft' || key === 'ArrowRight') {
+        e.preventDefault();
+        const step = key === ',' || key === 'ArrowLeft' ? -1 : 1;
+        const delta = e.shiftKey ? step * 5 : step;
+        setIsPlaying(false);
+        setCurrentFrame((f) => wrapStepFrame(f, delta));
+        return;
+      }
+
+      if (key === '[' || key === '{') {
+        e.preventDefault();
+        setLoopStartAt(currentFrame);
+        return;
+      }
+      if (key === ']' || key === '}') {
+        e.preventDefault();
+        setLoopEndAt(currentFrame);
+        return;
+      }
+
+      if (key === 'ArrowUp' || key === 'ArrowDown') {
+        e.preventDefault();
+        const list = filteredMoves.length > 0 ? filteredMoves : moves;
+        if (list.length === 0) return;
+        const idx = list.findIndex((m) => m.id === selectedMoveId);
+        const dir = key === 'ArrowUp' ? -1 : 1;
+        const nextIdx =
+          idx < 0
+            ? dir === 1
+              ? 0
+              : list.length - 1
+            : (idx + dir + list.length) % list.length;
+        setSelectedMoveId(list[nextIdx].id);
+        return;
+      }
+
+      if (lower === 'a') {
+        if (e.repeat) return;
+        e.preventDefault();
+        approveMoveById(activeMove.id);
+        return;
+      }
+
+      if (lower === 'r') {
+        if (e.repeat) return;
+        e.preventDefault();
+        focusDirectionEditor();
+        return;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeMove,
+    approveMoveById,
+    currentFrame,
+    filteredMoves,
+    loopEnd,
+    loopStart,
+    moves,
+    selectedMoveId,
+    setLoopEndAt,
+    setLoopStartAt,
+    totalFrames,
+    wrapStepFrame,
+  ]);
+
+  const moveContextItems: ContextMenuItem[] = (() => {
+    const targetId = moveMenu.state.target;
+    const targetMove = targetId ? moves.find((m) => m.id === targetId) : undefined;
+    return [
+      {
+        id: 'approve-move',
+        label: 'Approve move (A)',
+        shortcut: 'A',
+        disabled: !targetMove,
+        onSelect: () => targetMove && approveMoveById(targetMove.id),
+      },
+      {
+        id: 'request-change',
+        label: 'Request change (R)',
+        shortcut: 'R',
+        disabled: !targetMove,
+        onSelect: () => {
+          if (!targetMove) return;
+          setSelectedMoveId(targetMove.id);
+          window.setTimeout(focusDirectionEditor, 0);
+        },
+      },
+      {
+        id: 'check-loop-seam',
+        label: 'Check loop seam',
+        disabled: !targetMove,
+        onSelect: () => {
+          if (targetMove) setSelectedMoveId(targetMove.id);
+          handleCheckLoopSeam();
+        },
+      },
+      {
+        id: 'reset-loop',
+        label: 'Reset loop A–B',
+        disabled: loopStart === null && loopEnd === null,
+        onSelect: clearLoop,
+      },
+      {
+        id: 'queue-revert',
+        label: 'Queue revert',
+        dividerBefore: true,
+        danger: true,
+        disabled: !targetMove,
+        onSelect: () => targetMove && queueRevertForMove(targetMove),
+      },
+    ];
+  })();
+
+  const timelineContextItems: ContextMenuItem[] = (() => {
+    const frame = timelineMenu.state.target ?? currentFrame;
+    const hasStrokes = (greaseHistory.state[frame] ?? []).length > 0;
+    return [
+      {
+        id: 'set-loop-start',
+        label: 'Set loop start here ([)',
+        shortcut: '[',
+        onSelect: () => setLoopStartAt(frame),
+      },
+      {
+        id: 'set-loop-end',
+        label: 'Set loop end here (])',
+        shortcut: ']',
+        onSelect: () => setLoopEndAt(frame),
+      },
+      {
+        id: 'clear-loop',
+        label: 'Clear loop',
+        disabled: loopStart === null && loopEnd === null,
+        onSelect: clearLoop,
+        dividerBefore: true,
+      },
+      {
+        id: 'mark-range-around',
+        label: 'Mark range around playhead',
+        onSelect: () => markRangeAroundFrame(frame),
+      },
+      {
+        id: 'clear-drawings-this-frame',
+        label: 'Clear drawings on this frame',
+        danger: true,
+        disabled: !hasStrokes,
+        onSelect: () => clearGreaseOnFrame(frame),
+      },
+    ];
+  })();
+
+  const floorScrollPx = inPlace ? 0 : (currentFrame * 7) % 32;
+  const floorScrollBottomPx = inPlace ? 0 : (currentFrame * 7 * (74 / 32)) % 74;
 
   return (
     <div className={`h-full w-full flex overflow-hidden ${groundCls}`}>
@@ -1408,8 +2052,24 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               ))}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setQuadView((v) => !v)}
+              aria-pressed={quadView}
+              title="Show all four pipeline stages at once, synced to the current frame"
+              className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                quadView
+                  ? 'bg-[#111827] text-white border-[#111827] dark:bg-white dark:text-slate-900 dark:border-white'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700 hover:text-white'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]'
+              }`}
+            >
+              2×2 All Views
+            </button>
+
             <div className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}>
-              {(['1x', '0.5x', '0.25x', '1/8x'] as SpeedPreset[]).map((spd) => (
+              {(['1x', '0.5x', '0.25x', '1/8x', '1.5x'] as SpeedPreset[]).map((spd) => (
                 <button
                   key={spd}
                   type="button"
@@ -1485,7 +2145,12 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               <button
                 key={ov}
                 type="button"
-                onClick={() => setOverlay(ov)}
+                onClick={() => {
+                  setOverlay(ov);
+                  if (ov === 'Motion Ghost') {
+                    setOnionSkin((prev) => (prev === 0 ? 1 : prev));
+                  }
+                }}
                 className={segPill(overlay === ov)}
               >
                 {ov}
@@ -1493,7 +2158,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             ))}
           </div>
           {/* VIEW 1: Video + Skeleton (Simulated Webcam Frame + Orange/White Body & Hand Landmarks) */}
-          {viewStage === 'video' && (
+          {!quadView && viewStage === 'video' && (
             <div className="w-full h-full relative bg-[#141923] flex items-center justify-center p-4 pt-12 pb-11 overflow-hidden">
               <div className="relative w-full max-w-[760px] aspect-video rounded-xl overflow-hidden border border-white/12 bg-gradient-to-b from-[#1e2636] via-[#171d29] to-[#11151f] shadow-sm">
                 {/* Subtle studio room backdrop geometry */}
@@ -1528,6 +2193,9 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                     <line x1={skeleton.rHip.x} y1={skeleton.rHip.y} x2={skeleton.rKnee.x} y2={skeleton.rKnee.y} strokeWidth="12" />
                     <line x1={skeleton.rKnee.x} y1={skeleton.rKnee.y} x2={skeleton.rAnkle.x} y2={skeleton.rAnkle.y} strokeWidth="10" />
                   </g>
+
+                  {/* Onion-skin ghosts: previous frames in rose, next frames in emerald */}
+                  {renderOnionGhosts()}
 
                   {/* Crisp White Body Bones */}
                   <g stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -1586,7 +2254,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                 {/* Top-left tracking confirmation pill */}
                 <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs border border-white/15 text-white text-[11px] font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  <span>Body + hands tracked · 30 FPS</span>
+                  <span>Body + hands tracked · {playbackFps} FPS</span>
                 </div>
 
                 {/* Top-right frame indicator */}
@@ -1598,7 +2266,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           )}
 
           {/* VIEW 2: 3D Stickman over Perspective Grid (Zero Mesh Lag) */}
-          {viewStage === 'stickman' && (
+          {!quadView && viewStage === 'stickman' && (
             <div className="w-full h-full relative bg-[#f4f6f9] dark:bg-slate-950 flex items-center justify-center overflow-hidden">
               <svg
                 viewBox="0 0 640 360"
@@ -1610,12 +2278,12 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                   {[230, 250, 274, 302, 334].map((y) => (
                     <line key={y} x1="40" y1={y} x2="600" y2={y} />
                   ))}
-                  {[-4, -3, -2, -1, 0, 1, 2, 3, 4].map((i) => (
+                  {[-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map((i) => (
                     <line
                       key={i}
-                      x1={320 + i * 32}
+                      x1={320 + i * 32 + floorScrollPx}
                       y1="230"
-                      x2={320 + i * 74}
+                      x2={320 + i * 74 + floorScrollBottomPx}
                       y2="345"
                     />
                   ))}
@@ -1662,6 +2330,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
 
                 {/* Articulated 3D Stickman shifted into 640x360 canvas */}
                 <g transform="translate(120, 30)">
+                  {renderOnionGhosts()}
                   <g
                     stroke={darkMode ? '#e2e8f0' : '#111827'}
                     strokeWidth="4.5"
@@ -1712,6 +2381,15 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                       strokeWidth="1.5"
                     />
                   ))}
+                  {handPose === 'Fist' && (
+                    <circle cx={skeleton.rWrist.x} cy={skeleton.rWrist.y} r="8" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.5" />
+                  )}
+                  {handPose === 'Holding Prop' && (
+                    <g>
+                      <circle cx={skeleton.rWrist.x + 12} cy={skeleton.rWrist.y - 8} r="7" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.5" />
+                      <circle cx={skeleton.lWrist.x - 10} cy={skeleton.lWrist.y - 6} r="5" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.2" />
+                    </g>
+                  )}
                 </g>
               </svg>
 
@@ -1728,7 +2406,8 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           )}
 
           {/* VIEWS 3 & 4 — Space Hoops: Keep WebGL mounted smoothly across Base Mannequin (clay) vs Game Character (textured) */}
-          {(viewStage === 'mannequin' || viewStage === 'game') &&
+          {!quadView &&
+            (viewStage === 'mannequin' || viewStage === 'game') &&
             activeGame === 'space-hoops' && (
               <div className="w-full h-full relative">
                 {viewStage === 'game' && compareMode === 'both' ? (
@@ -1860,7 +2539,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             )}
 
           {/* VIEW 3 — Last Lantern 2D Base Mannequin (8-frame Strawjack clay strip) */}
-          {viewStage === 'mannequin' && activeGame === 'last-lantern' && (
+          {!quadView && viewStage === 'mannequin' && activeGame === 'last-lantern' && (
             <div className="w-full h-full studio-3d-backdrop relative flex items-center justify-center p-5 pt-12 pb-12 overflow-hidden">
               <div
                 className={`relative w-full max-w-[780px] rounded-xl border p-3 shadow-xs ${
@@ -1900,7 +2579,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           )}
 
           {/* VIEW 4 — Last Lantern 2D Game Character (8-frame Strawjack strip + Real New / Today / Both Compare) */}
-          {viewStage === 'game' && activeGame === 'last-lantern' && (
+          {!quadView && viewStage === 'game' && activeGame === 'last-lantern' && (
             <div className="w-full h-full studio-3d-backdrop relative flex items-center justify-center p-5 pt-12 pb-12 overflow-hidden">
               {/* 1.7m -> 0.0m vertical scale ruler (bottom-12 clears bottom-left Game cam badge!) */}
               <div
@@ -1981,18 +2660,42 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                         </span>
                       </div>
 
-                      {overlay === 'Motion Ghost' && (
-                        <img
-                          src="/assets/last-lantern/walk-cycle.webp"
-                          alt=""
-                          aria-hidden="true"
-                          className={`absolute inset-0 w-full ${
-                            compareMode === 'both' ? 'h-[118px]' : 'h-[215px]'
-                          } object-contain opacity-25 translate-x-3 pointer-events-none ${
-                            mirrorLR ? '-scale-x-100' : ''
-                          }`}
-                        />
-                      )}
+                      {effectiveOnionFrames > 0 &&
+                        Array.from({ length: effectiveOnionFrames }, (_, i) => {
+                          const step = i + 1;
+                          const cellShift = `${step * (100 / SPRITE_COLS)}%`;
+                          const ghostOpacity = 0.3 - i * 0.07;
+                          return (
+                            <React.Fragment key={`sprite-onion-${step}`}>
+                              <img
+                                src="/assets/last-lantern/walk-cycle.webp"
+                                alt=""
+                                aria-hidden="true"
+                                style={{
+                                  transform: `translateX(${cellShift}) scaleX(${mirrorLR ? -1 : 1})`,
+                                  opacity: ghostOpacity,
+                                  filter: 'sepia(1) saturate(4) hue-rotate(-48deg)',
+                                }}
+                                className={`absolute inset-0 w-full ${
+                                  compareMode === 'both' ? 'h-[118px]' : 'h-[215px]'
+                                } object-contain pointer-events-none`}
+                              />
+                              <img
+                                src="/assets/last-lantern/walk-cycle.webp"
+                                alt=""
+                                aria-hidden="true"
+                                style={{
+                                  transform: `translateX(-${cellShift}) scaleX(${mirrorLR ? -1 : 1})`,
+                                  opacity: ghostOpacity,
+                                  filter: 'sepia(1) saturate(3) hue-rotate(70deg)',
+                                }}
+                                className={`absolute inset-0 w-full ${
+                                  compareMode === 'both' ? 'h-[118px]' : 'h-[215px]'
+                                } object-contain pointer-events-none`}
+                              />
+                            </React.Fragment>
+                          );
+                        })}
 
                       {overlay === 'Hit Zones' && (
                         <div
@@ -2053,6 +2756,176 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             </div>
           )}
 
+          {/* 2x2 ALL VIEWS: Video / Stickman / Clay-Mannequin / Game, all synced to currentFrame */}
+          {quadView && (
+            <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-2 p-2 pt-11 pb-11">
+              <div
+                className={`relative min-h-0 rounded-lg border overflow-hidden ${
+                  darkMode ? 'border-slate-700 bg-[#141923]' : 'border-[#e5e7eb] bg-[#141923]'
+                }`}
+              >
+                <div className="absolute inset-0">{renderMiniSkeleton(skeleton)}</div>
+                {renderOnionGhosts() && (
+                  <svg viewBox="0 0 400 290" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+                    {renderOnionGhosts()}
+                  </svg>
+                )}
+                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium pointer-events-none">
+                  Video · F{currentFrame}
+                </span>
+              </div>
+              <div
+                className={`relative min-h-0 rounded-lg border overflow-hidden ${
+                  darkMode ? 'border-slate-700 bg-slate-950' : 'border-[#e5e7eb] bg-[#f4f6f9]'
+                }`}
+              >
+                <svg viewBox="0 0 640 360" className="absolute inset-0 w-full h-full" aria-hidden="true">
+                  <g stroke={darkMode ? '#334155' : '#d1d5db'} strokeWidth="1">
+                    {[230, 250, 274, 302, 334].map((y) => (
+                      <line key={y} x1="40" y1={y} x2="600" y2={y} />
+                    ))}
+                    {[-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map((i) => (
+                      <line key={i} x1={320 + i * 32 + floorScrollPx} y1="230" x2={320 + i * 74 + floorScrollBottomPx} y2="345" />
+                    ))}
+                  </g>
+                  <g transform="translate(120, 30)">
+                    {renderOnionGhosts()}
+                    <g stroke={darkMode ? '#e2e8f0' : '#111827'} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+                      <line x1={skeleton.head.x} y1={skeleton.head.y} x2={skeleton.neck.x} y2={skeleton.neck.y} />
+                      <line x1={skeleton.neck.x} y1={skeleton.neck.y} x2={skeleton.pelvis.x} y2={skeleton.pelvis.y} />
+                      <line x1={skeleton.lShoulder.x} y1={skeleton.lShoulder.y} x2={skeleton.rShoulder.x} y2={skeleton.rShoulder.y} />
+                      <line x1={skeleton.lShoulder.x} y1={skeleton.lShoulder.y} x2={skeleton.lElbow.x} y2={skeleton.lElbow.y} />
+                      <line x1={skeleton.lElbow.x} y1={skeleton.lElbow.y} x2={skeleton.lWrist.x} y2={skeleton.lWrist.y} />
+                      <line x1={skeleton.rShoulder.x} y1={skeleton.rShoulder.y} x2={skeleton.rElbow.x} y2={skeleton.rElbow.y} />
+                      <line x1={skeleton.rElbow.x} y1={skeleton.rElbow.y} x2={skeleton.rWrist.x} y2={skeleton.rWrist.y} />
+                      <line x1={skeleton.lHip.x} y1={skeleton.lHip.y} x2={skeleton.rHip.x} y2={skeleton.rHip.y} />
+                      <line x1={skeleton.lHip.x} y1={skeleton.lHip.y} x2={skeleton.lKnee.x} y2={skeleton.lKnee.y} />
+                      <line x1={skeleton.lKnee.x} y1={skeleton.lKnee.y} x2={skeleton.lAnkle.x} y2={skeleton.lAnkle.y} />
+                      <line x1={skeleton.rHip.x} y1={skeleton.rHip.y} x2={skeleton.rKnee.x} y2={skeleton.rKnee.y} />
+                      <line x1={skeleton.rKnee.x} y1={skeleton.rKnee.y} x2={skeleton.rAnkle.x} y2={skeleton.rAnkle.y} />
+                    </g>
+                    <circle cx={skeleton.head.x} cy={skeleton.head.y} r="11" fill={darkMode ? '#f8fafc' : '#111827'} />
+                  </g>
+                </svg>
+                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium pointer-events-none">
+                  Stickman · F{currentFrame}
+                </span>
+              </div>
+              <div className={`relative min-h-0 rounded-lg border overflow-hidden ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-[#e5e7eb] bg-white'}`}>
+                {activeGame === 'space-hoops' ? (
+                  <div className="absolute inset-0">
+                    <InteractiveGlbStage
+                      glbPath={selectedModel.glbPath}
+                      label={`Clay / Mannequin · ${selectedModel.label}`}
+                      onReadyChange={setStageReady}
+                      cameraPreset={cameraPreset.toLowerCase() as 'game' | 'side' | 'front' | 'orbit'}
+                      mirrorLR={mirrorLR}
+                      motionStyle={motionStyle.toLowerCase() as 'natural' | 'snappy' | 'anime'}
+                      currentFrame={currentFrame}
+                      totalFrames={totalFrames}
+                      isPlaying={isPlaying}
+                      inPlace={inPlace}
+                      rotYOffset={0}
+                      clayOverride={true}
+                      hideHud={true}
+                      darkMode={darkMode}
+                    />
+                  </div>
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center p-2">
+                    <div className="relative w-full">
+                      <img src="/assets/last-lantern/walk-cycle.webp" alt="Strawjack clay mannequin frames" className={`w-full h-[120px] object-contain opacity-85 grayscale contrast-115 ${mirrorLR ? '-scale-x-100' : ''}`} />
+                      <div style={{ left: `${(displayWalkColIndex / SPRITE_COLS) * 100}%`, width: `${100 / SPRITE_COLS}%` }} className="absolute inset-y-1 rounded-lg border-2 border-[#111827] bg-slate-400/15 pointer-events-none" />
+                    </div>
+                  </div>
+                )}
+                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium pointer-events-none">
+                  Clay / Mannequin · F{currentFrame}
+                </span>
+              </div>
+              <div className={`relative min-h-0 rounded-lg border overflow-hidden ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-[#e5e7eb] bg-white'}`}>
+                {activeGame === 'space-hoops' ? (
+                  <div className="absolute inset-0">
+                    <InteractiveGlbStage
+                      glbPath={selectedModel.glbPath}
+                      label={`Game · ${selectedModel.label}`}
+                      onReadyChange={setStageReady}
+                      cameraPreset={cameraPreset.toLowerCase() as 'game' | 'side' | 'front' | 'orbit'}
+                      mirrorLR={mirrorLR}
+                      motionStyle={motionStyle.toLowerCase() as 'natural' | 'snappy' | 'anime'}
+                      currentFrame={currentFrame}
+                      totalFrames={totalFrames}
+                      isPlaying={isPlaying}
+                      inPlace={inPlace}
+                      rotYOffset={0}
+                      clayOverride={overlay === 'Clay'}
+                      hideHud={true}
+                      darkMode={darkMode}
+                    />
+                  </div>
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center p-2">
+                    <div className="relative w-full">
+                      <img src="/assets/last-lantern/walk-cycle.webp" alt="Strawjack game character frames" className={`w-full h-[120px] object-contain ${mirrorLR ? '-scale-x-100' : ''} ${overlay === 'Clay' ? 'grayscale contrast-125' : ''}`} />
+                      <div style={{ left: `${(displayWalkColIndex / SPRITE_COLS) * 100}%`, width: `${100 / SPRITE_COLS}%` }} className="absolute inset-y-1 rounded-lg border-2 border-[#111827] bg-amber-400/15 pointer-events-none">
+                        <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-[#111827] text-white text-[9px] font-semibold">F{currentFrame}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium pointer-events-none">
+                  Game · F{currentFrame}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Grease-pencil sketch overlay: draw freehand notes on the current frame */}
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-label={sketchOn ? 'Sketch on frame drawing area' : undefined}
+            onPointerDown={handleSketchPointerDown}
+            onPointerMove={handleSketchPointerMove}
+            onPointerUp={handleSketchPointerUp}
+            onPointerCancel={handleSketchPointerUp}
+            className={`absolute inset-0 w-full h-full z-[15] touch-none ${
+              sketchOn ? 'cursor-crosshair' : 'pointer-events-none'
+            }`}
+          >
+            {(greaseHistory.state[currentFrame] ?? []).map((stroke) => (
+              <polyline
+                key={stroke.id}
+                points={stroke.points.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="none"
+                stroke="#e11d48"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                opacity="0.95"
+              />
+            ))}
+            {drawingPoints && drawingPoints.length > 0 && (
+              <polyline
+                points={drawingPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="none"
+                stroke="#e11d48"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+
+          {/* Brief loop-seam visual indicator */}
+          {seamFlash && (
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-[25] px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-semibold shadow-lg pointer-events-none">
+              Loop seam check · wrapping to F{loopStart ?? 1}
+            </div>
+          )}
+
           {/* Bottom-left move & camera readout */}
           <div
             className={`absolute bottom-3 left-3 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium shadow-xs ${
@@ -2066,6 +2939,12 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               {cameraPreset} cam · {activeMove.label} · {speed}
               {mirrorLR ? ' · Mirrored' : ''}
             </span>
+            {approvedMoves[activeMove.id] && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-semibold">
+                <Check className="w-3 h-3" />
+                Approved
+              </span>
+            )}
           </div>
         </div>
 
@@ -2159,6 +3038,126 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
           </div>
         </div>
 
+        {/* Sketch / Loop / Onion Skin / Hand Pose toolbar */}
+        <div
+          className={`shrink-0 rounded-xl border px-2.5 py-1.5 flex items-center gap-2 flex-wrap overflow-x-auto ${panelCls}`}
+        >
+          <button
+            type="button"
+            onClick={() => setSketchOn((v) => !v)}
+            aria-pressed={sketchOn}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              sketchOn
+                ? 'bg-rose-600 border-rose-600 text-white'
+                : darkMode
+                  ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700 hover:text-white'
+                  : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]'
+            }`}
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span>Sketch on frame</span>
+          </button>
+          {sketchOn && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => greaseHistory.undo()}
+                disabled={!greaseHistory.canUndo}
+                title="Undo sketch stroke"
+                aria-label="Undo sketch stroke"
+                className={`p-1.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 ${
+                  darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-[#e5e7eb] bg-white text-[#374151] hover:bg-[#f8f9fb]'
+                }`}
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => greaseHistory.redo()}
+                disabled={!greaseHistory.canRedo}
+                title="Redo sketch stroke"
+                aria-label="Redo sketch stroke"
+                className={`p-1.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 ${
+                  darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-[#e5e7eb] bg-white text-[#374151] hover:bg-[#f8f9fb]'
+                }`}
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => clearGreaseOnFrame(currentFrame)}
+                disabled={(greaseHistory.state[currentFrame] ?? []).length === 0}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                  darkMode ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700' : 'border-[#e5e7eb] bg-white text-[#374151] hover:bg-[#f8f9fb]'
+                }`}
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span>Clear frame</span>
+              </button>
+              <span className={`text-[11px] whitespace-nowrap ${mutedCls}`}>
+                Frame {currentFrame}
+                {(greaseHistory.state[currentFrame] ?? []).length > 0
+                  ? ` · ${(greaseHistory.state[currentFrame] ?? []).length} stroke${(greaseHistory.state[currentFrame] ?? []).length === 1 ? '' : 's'}`
+                  : ' · draw on the preview'}
+              </span>
+            </div>
+          )}
+
+          {(loopStart !== null || loopEnd !== null) && (
+            <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap ${
+              darkMode ? 'bg-amber-950/50 border-amber-700/60 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}>
+              <span className="tabular-nums">
+                Loop {loopStart !== null ? `A f${loopStart}` : 'A —'} – {loopEnd !== null ? `B f${loopEnd}` : 'B —'}
+              </span>
+              <button
+                type="button"
+                onClick={clearLoop}
+                className="underline underline-offset-2 cursor-pointer"
+              >
+                Clear loop
+              </button>
+            </span>
+          )}
+
+          <div className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}>
+            <span className={`px-1.5 text-[10px] font-semibold uppercase tracking-wide ${mutedCls}`}>Onion Skin</span>
+            {(
+              [
+                { value: 0, label: 'Off' },
+                { value: 1, label: '±1' },
+                { value: 2, label: '±2' },
+                { value: 3, label: '±3' },
+              ] as { value: number; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => setOnionSkin(opt.value)}
+                aria-pressed={onionSkin === opt.value}
+                className={`tabular-nums ${segPill(onionSkin === opt.value)}`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`}>
+            <span className={`px-1.5 text-[10px] font-semibold uppercase tracking-wide ${mutedCls}`}>Hand</span>
+            {(['Relaxed', 'Fist', 'Holding Prop'] as HandPose[]).map((hp) => (
+              <button
+                key={hp}
+                type="button"
+                onClick={() => setHandPose(hp)}
+                aria-pressed={handPose === hp}
+                className={segPill(handPose === hp)}
+              >
+                {hp}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Bottom Interactive Multi-Range Phase-Beat Timeline + SVG Motion-Speed Comparison Curve */}
         <div className={`flex-1 min-h-0 rounded-xl border p-3 flex flex-col gap-2 overflow-y-auto ${panelCls}`}>
           {/* Playback Row + Mark Range CTA */}
@@ -2166,7 +3165,10 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setCurrentFrame((f) => (f <= 1 ? totalFrames : f - 1))}
+                onClick={() => {
+                  setIsPlaying(false);
+                  setCurrentFrame(wrapStepFrame(currentFrame, -1));
+                }}
                 aria-label="Previous frame"
                 className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                   darkMode
@@ -2196,7 +3198,10 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setCurrentFrame((f) => (f >= totalFrames ? 1 : f + 1))}
+                onClick={() => {
+                  setIsPlaying(false);
+                  setCurrentFrame(wrapStepFrame(currentFrame, 1));
+                }}
                 aria-label="Next frame"
                 className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                   darkMode
@@ -2208,8 +3213,35 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               </button>
 
               <span className="ml-1.5 text-[12px] font-semibold tabular-nums whitespace-nowrap">
-                Frame {currentFrame} / {totalFrames} · 30 FPS
+                Frame {currentFrame} / {totalFrames} · {playbackFps} FPS
               </span>
+
+              <div className={`flex items-center p-0.5 rounded-lg border shrink-0 ${wellCls}`} aria-label="Playback frames per second">
+                {([60, 30, 18, 12] as PlaybackFps[]).map((fps) => (
+                  <button
+                    key={fps}
+                    type="button"
+                    onClick={() => setPlaybackFps(fps)}
+                    aria-pressed={playbackFps === fps}
+                    className={`tabular-nums ${segPill(playbackFps === fps)}`}
+                  >
+                    {fps} FPS
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCheckLoopSeam}
+                title="Jump near the end of the loop and play through the seam"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#111827] hover:bg-white hover:border-[#d1d5db]'
+                }`}
+              >
+                <span>Check Loop Seam</span>
+              </button>
 
               <button
                 type="button"
@@ -2242,6 +3274,12 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               >
                 {activePhase.tag}
               </span>
+              {approvedMoves[activeMove.id] && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-semibold shrink-0">
+                  <Check className="w-3 h-3" />
+                  Approved
+                </span>
+              )}
               <span className={`text-[11.5px] truncate ${mutedCls}`}>
                 {activeMove.phaseSummary}
               </span>
@@ -2305,15 +3343,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
               aria-valuemin={1}
               aria-valuemax={totalFrames}
               aria-valuenow={currentFrame}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft') {
-                  e.preventDefault();
-                  setCurrentFrame((f) => Math.max(1, f - 1));
-                } else if (e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  setCurrentFrame((f) => Math.min(totalFrames, f + 1));
-                }
-              }}
+              onContextMenu={(e) => timelineMenu.openMenu(e, clientXToFrame(e.clientX))}
               onPointerDown={handleTrackPointerDown}
               onPointerMove={handleTrackPointerMove}
               onPointerUp={handleTrackPointerUp}
@@ -2339,6 +3369,46 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                   </span>
                 </div>
               )}
+
+              {/* A-B loop highlight bar + single A / B markers */}
+              {hasActiveLoop && (
+                <div
+                  style={{
+                    left: `${frameToPct(loopStart as number)}%`,
+                    width: `${Math.max(frameToPct(loopEnd as number) - frameToPct(loopStart as number), 2.5)}%`,
+                  }}
+                  className="absolute inset-y-0 rounded-md border-2 border-rose-500 bg-rose-500/20 pointer-events-none z-[5] flex items-center justify-between px-1"
+                >
+                  <span className="text-[9px] font-bold text-rose-700 dark:text-rose-300">A</span>
+                  <span className="text-[9px] font-bold text-rose-700 dark:text-rose-300">B</span>
+                </div>
+              )}
+              {!hasActiveLoop && loopStart !== null && (
+                <span
+                  style={{ left: `${frameToPct(loopStart)}%` }}
+                  className="absolute top-0.5 -translate-x-1/2 px-1 rounded-sm bg-rose-600 text-white text-[9px] font-bold leading-tight pointer-events-none z-[6]"
+                >
+                  A
+                </span>
+              )}
+              {!hasActiveLoop && loopEnd !== null && (
+                <span
+                  style={{ left: `${frameToPct(loopEnd)}%` }}
+                  className="absolute top-0.5 -translate-x-1/2 px-1 rounded-sm bg-rose-600 text-white text-[9px] font-bold leading-tight pointer-events-none z-[6]"
+                >
+                  B
+                </span>
+              )}
+
+              {/* Small rose dots on frames that have sketch drawings */}
+              {annotatedFrames.map((f) => (
+                <span
+                  key={`grease-dot-${f}`}
+                  style={{ left: `${frameToPct(f)}%` }}
+                  title={`Sketch notes on frame ${f}`}
+                  className="absolute -bottom-2 -translate-x-1/2 w-2 h-2 rounded-full bg-rose-500 ring-1 ring-white dark:ring-slate-900 pointer-events-none z-[25]"
+                />
+              ))}
 
               {/* Center scrubber rail + subtle frame ticks */}
               <div
@@ -2700,6 +3770,111 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                       )}
                     </button>
 
+                    {/* Live webcam preview (real camera stream) */}
+                    <video
+                      ref={(el) => {
+                        webcamVideoRef.current = el;
+                        if (el && webcamStreamRef.current && !el.srcObject) {
+                          el.srcObject = webcamStreamRef.current;
+                        }
+                      }}
+                      autoPlay
+                      muted
+                      playsInline
+                      aria-label="Live webcam preview"
+                      className={`w-full aspect-video rounded-lg bg-black object-cover ${
+                        hasLiveCamera ? 'block' : 'hidden'
+                      }`}
+                    />
+
+                    {cameraError && (
+                      <div
+                        role="alert"
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                          darkMode
+                            ? 'bg-amber-950/50 border-amber-700/60 text-amber-200'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        {cameraError}
+                      </div>
+                    )}
+
+                    {/* Honest fallback: drop a short clip instead of using the camera */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Drop a short MP4 or WebM clip instead"
+                      onClick={() => fileInputRef.current?.click()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          fileInputRef.current?.click();
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setClipDragOver(true);
+                      }}
+                      onDragLeave={() => setClipDragOver(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setClipDragOver(false);
+                        applyDroppedClip(e.dataTransfer.files?.[0]);
+                      }}
+                      className={`rounded-lg border border-dashed px-2.5 py-2.5 text-center cursor-pointer transition-colors ${
+                        clipDragOver
+                          ? 'border-rose-500 bg-rose-500/10'
+                          : darkMode
+                            ? 'border-slate-700 text-slate-300 hover:border-slate-500'
+                            : 'border-[#d1d5db] text-[#4b5563] hover:border-[#9ca3af]'
+                      }`}
+                    >
+                      <p className="text-[11.5px] font-medium">Drop a short MP4/WebM clip instead</p>
+                      <p className={`text-[10.5px] mt-0.5 ${mutedCls}`}>
+                        Or click to choose a file from your computer.
+                      </p>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="video/*,.mp4,.webm"
+                        className="hidden"
+                        aria-label="Choose a video clip file"
+                        onChange={(e) => {
+                          applyDroppedClip(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+
+                    {droppedClipUrl && (
+                      <div className="space-y-1.5">
+                        <video
+                          src={droppedClipUrl}
+                          controls
+                          playsInline
+                          aria-label={`Dropped clip preview${droppedClipName ? `: ${droppedClipName}` : ''}`}
+                          className="w-full aspect-video rounded-lg bg-black object-contain"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[10.5px] truncate ${mutedCls}`}>
+                            {droppedClipName}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={revokeDroppedClip}
+                            className={`px-2 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer shrink-0 ${
+                              darkMode
+                                ? 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                                : 'border-[#e5e7eb] bg-white text-[#111827] hover:bg-[#f3f4f6]'
+                            }`}
+                          >
+                            Remove clip
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {takeSavedNotice && (
                       <div
                         role="status"
@@ -2961,6 +4136,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                       key={move.id}
                       type="button"
                       onClick={() => setSelectedMoveId(move.id)}
+                      onContextMenu={(e) => moveMenu.openMenu(e, move.id)}
                       className={`w-full flex items-center gap-2 px-2 py-1 rounded-lg border text-left transition-colors cursor-pointer ${
                         active
                           ? darkMode
@@ -2973,8 +4149,14 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
                     >
                       <PoseLoopIcon pose={move.pose} active={active} />
                       <div className="min-w-0 flex-1">
-                        <div className="text-[12px] font-medium truncate leading-tight">
-                          {move.label}
+                        <div className="text-[12px] font-medium truncate leading-tight flex items-center gap-1.5">
+                          <span className="truncate">{move.label}</span>
+                          {approvedMoves[move.id] && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-px rounded-full bg-emerald-600 text-white text-[9.5px] font-semibold shrink-0">
+                              <Check className="w-2.5 h-2.5" />
+                              Approved
+                            </span>
+                          )}
                         </div>
                         <div className={`text-[10px] truncate ${mutedCls}`}>
                           {move.character} · {move.scene}
@@ -3092,6 +4274,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             </div>
 
             <div
+              ref={directionBoxRef}
               className={`rounded-lg border px-2.5 py-2 text-[12px] leading-[1.65] transition-colors min-h-[74px] ${
                 darkMode
                   ? 'bg-slate-950/70 border-slate-700 text-slate-100 focus-within:border-slate-500'
@@ -3191,6 +4374,29 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
       </aside>
       </>
       )}
+
+      <StudioContextMenu
+        open={moveMenu.state.open}
+        x={moveMenu.state.x}
+        y={moveMenu.state.y}
+        items={moveContextItems}
+        onClose={moveMenu.closeMenu}
+        darkMode={darkMode}
+        title={
+          moveMenu.state.target
+            ? (moves.find((m) => m.id === moveMenu.state.target)?.label ?? 'Move')
+            : 'Move'
+        }
+      />
+      <StudioContextMenu
+        open={timelineMenu.state.open}
+        x={timelineMenu.state.x}
+        y={timelineMenu.state.y}
+        items={timelineContextItems}
+        onClose={timelineMenu.closeMenu}
+        darkMode={darkMode}
+        title={`Frame ${timelineMenu.state.target ?? currentFrame}`}
+      />
     </div>
   );
 };
