@@ -61,9 +61,7 @@ trust_level = "trusted"
 - **Effort**: keep `high` on lead; reserve `xhigh` for 1 hard bug/architecture pass.
   Never leave `xhigh` global; pass `"medium"`/`"low"` explicitly to simple batch subagents.
 - **Global state (`~/.stream-game-studio/`)**: `writable_roots` covers `personal-profile.md`, `learned-playbook.md`, and Studio Hub updates (`SKILL.md` §2). If you choose Studio MCP Watch for zero-copy queue dispatch, register `open_studio` per `references/studio-architecture.md` §2.
-- **UE 5.9+ Experimental Unreal MCP**: enable `Unreal MCP` + `All Toolsets` (*Edit → Plugins*).
-  Enable *Auto Start Server* (`port 8000`, `/mcp`) under *Editor Preferences → Agentic Workflows → Model Context Protocol* and emit Codex config.
-  Experimental, loopback-only, game-thread serialized.
+- **UE 5.9+ Experimental Unreal MCP**: enable `Unreal MCP` + `All Toolsets` (*Edit → Plugins*) and enable *Auto Start Server* (`port 8000`, `/mcp`). On Claude Code, install Epic's official MIT plugin (`/plugin install unreal-engine-skills-for-claude-code@claude-plugins-official` from `EpicGames/unreal-engine-skills-for-claude-code-plugin`; note its `SessionStart` bash hook uses Git Bash or WSL on Windows). Experimental, loopback-only, game-thread serialized.
 - **Persistent Mode (`∞`)**: toggle **ON** with a clock budget (e.g., *"2 hours"* / *"3 hours"*) for AFK/multi-system sprints and **Target-Screenshot Look-Dev** (converging a locked-camera scene against a target image in incremental visual-diff passes); **OFF** for live Q&A/tweaks.
   Check in at ~15–20 min (blockout/framing before shaders, saving `Target vs Engine (Pass N)` checkpoints to Studio/Kanban) and before export.
   Ask side questions in a side thread; effort edits skip active turns—say *"wrap up & save checkpoint"*.
