@@ -908,6 +908,12 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
   const [selectedPassByTaskId, setSelectedPassByTaskId] = useState<Record<string, ProofPassNumber>>(
     {}
   );
+  const [compareLeftPassByTaskId, setCompareLeftPassByTaskId] = useState<
+    Record<string, ProofPassNumber>
+  >({});
+  const [waitingOnByTaskId, setWaitingOnByTaskId] = useState<Record<string, string>>({});
+  const [stepsLogOpen, setStepsLogOpen] = useState<boolean>(true);
+  const [snoozeToast, setSnoozeToast] = useState<string | null>(null);
   const [lockedPassByTaskId, setLockedPassByTaskId] = useState<
     Record<string, ProofPassNumber | null>
   >({});
@@ -1466,6 +1472,23 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
           e.preventDefault();
           handleJumpTaskResult(target);
         }
+        return;
+      }
+
+      if (key === 's' && inboxOpen && activeInboxTask) {
+        e.preventDefault();
+        setTasks((prev) => {
+          const idx = prev.findIndex((t) => t.id === activeInboxTask.id);
+          if (idx === -1) return prev;
+          const next = [...prev];
+          const [moved] = next.splice(idx, 1);
+          next.push(moved);
+          return next;
+        });
+        setInboxTweakOpen(false);
+        setInboxTweakText('');
+        setSnoozeToast(`Snoozed "${stripAudioJargon(activeInboxTask.title)}" to end of inbox`);
+        window.setTimeout(() => setSnoozeToast(null), 1800);
         return;
       }
 
@@ -2670,6 +2693,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
             height={boardHeightPct}
             minHeight={22}
             maxHeight={78}
+            defaultSize={56}
             scalePxToValue={() =>
               stackRef.current?.clientHeight ? 100 / stackRef.current.clientHeight : 0.14
             }
@@ -3186,6 +3210,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
             width={drawerWidth}
             minWidth={340}
             maxWidth={600}
+            defaultSize={420}
             onResize={setDrawerWidth}
             darkMode={darkMode}
             ariaLabel="Resize task detail drawer"
@@ -3400,6 +3425,51 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               >
                 {stripAudioJargon(selectedTask.userPromptQuote)}
               </p>
+              {/* Waiting on dependency pill (editable inline for queued/in-progress items) */}
+              <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                <span className={`text-[11px] font-medium ${mutedTextCls}`}>Waiting on:</span>
+                {waitingOnByTaskId[selectedTask.id] ? (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                      darkMode
+                        ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+                        : 'bg-amber-50 border-amber-300 text-amber-800'
+                    }`}
+                  >
+                    <span>{waitingOnByTaskId[selectedTask.id]}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setWaitingOnByTaskId((prev) => {
+                          const next = { ...prev };
+                          delete next[selectedTask.id];
+                          return next;
+                        })
+                      }
+                      aria-label="Clear dependency"
+                      className="hover:opacity-100 opacity-75 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dep =
+                        tasks.find((t) => t.id !== selectedTask.id && t.column !== 'done')?.title ||
+                        'Art pass approval';
+                      setWaitingOnByTaskId((prev) => ({
+                        ...prev,
+                        [selectedTask.id]: stripAudioJargon(dep).slice(0, 32),
+                      }));
+                    }}
+                    className={`px-2 py-0.5 rounded-full border text-[10.5px] font-medium cursor-pointer transition-colors ${secondaryBtnCls}`}
+                  >
+                    + Mark waiting on…
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Before & After Proof */}
@@ -3451,6 +3521,64 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                         <Columns2 className="w-3 h-3" />
                       )}
                     </button>
+                  </div>
+                </div>
+
+                {/* Flexible Version Stack Compare (choose Left & Right Pass independently) */}
+                <div className="flex items-center justify-between gap-2 text-[11px] flex-wrap">
+                  <div className="inline-flex items-center gap-1">
+                    <span className={mutedTextCls}>Left:</span>
+                    {([1, 2, 3] as ProofPassNumber[]).map((p) => {
+                      const activeLeft = (compareLeftPassByTaskId[selectedTask.id] ?? 1) === p;
+                      return (
+                        <button
+                          key={`left-${p}`}
+                          type="button"
+                          onClick={() =>
+                            setCompareLeftPassByTaskId((prev) => ({
+                              ...prev,
+                              [selectedTask.id]: p,
+                            }))
+                          }
+                          className={`px-1.5 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer ${
+                            activeLeft
+                              ? darkMode
+                                ? 'bg-indigo-500/30 border-indigo-400 text-indigo-100'
+                                : 'bg-indigo-50 border-indigo-400 text-indigo-800'
+                              : secondaryBtnCls
+                          }`}
+                        >
+                          Pass {p}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="inline-flex items-center gap-1">
+                    <span className={mutedTextCls}>Right:</span>
+                    {([1, 2, 3] as ProofPassNumber[]).map((p) => {
+                      const activeRight = (selectedPassByTaskId[selectedTask.id] ?? 3) === p;
+                      return (
+                        <button
+                          key={`right-${p}`}
+                          type="button"
+                          onClick={() =>
+                            setSelectedPassByTaskId((prev) => ({
+                              ...prev,
+                              [selectedTask.id]: p,
+                            }))
+                          }
+                          className={`px-1.5 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer ${
+                            activeRight
+                              ? darkMode
+                                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100'
+                                : 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                              : secondaryBtnCls
+                          }`}
+                        >
+                          Pass {p}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -3904,19 +4032,30 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               </div>
             )}
 
-            {/* What Codex did */}
+            {/* What your AI did + Collapsible Steps taken activity log */}
             <div
               className={`pt-3.5 border-t space-y-2 ${
                 darkMode ? 'border-slate-800' : 'border-[#e5e7eb]'
               }`}
             >
-              <h4
-                className={`text-[13px] font-semibold ${
-                  darkMode ? 'text-slate-100' : 'text-[#111827]'
-                }`}
-              >
-                What Codex did
-              </h4>
+              <div className="flex items-center justify-between gap-2">
+                <h4
+                  className={`text-[13px] font-semibold ${
+                    darkMode ? 'text-slate-100' : 'text-[#111827]'
+                  }`}
+                >
+                  What your AI did
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setStepsLogOpen((v) => !v)}
+                  className={`text-[11px] font-medium cursor-pointer hover:underline ${mutedTextCls}`}
+                >
+                  {stepsLogOpen
+                    ? `Hide steps (${selectedTask.steps.length})`
+                    : `Steps taken (${selectedTask.steps.length})`}
+                </button>
+              </div>
               <p
                 className={`text-[12.5px] leading-[1.5] ${
                   darkMode ? 'text-slate-300' : 'text-[#4b5563]'
@@ -3924,8 +4063,9 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               >
                 {stripAudioJargon(selectedTask.codexReplySummary)}
               </p>
+              {stepsLogOpen && (
               <div className="space-y-1.5 pt-0.5">
-                {selectedTask.steps.slice(0, 2).map((step, i) => (
+                {selectedTask.steps.map((step, i) => (
                   <div key={i} className="flex items-start gap-2 text-[12px] leading-snug">
                     {step.done ? (
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
@@ -3950,6 +4090,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                   </div>
                 ))}
               </div>
+              )}
             </div>
           </div>
 
@@ -4345,9 +4486,32 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                   }`}
                 >
                   <span className={`text-[11px] ${mutedTextCls}`}>
-                    Use ← / → keys to step through waiting items
+                    {snoozeToast || '← / → step · A approve · S snooze'}
                   </span>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTasks((prev) => {
+                          const idx = prev.findIndex((t) => t.id === activeInboxTask.id);
+                          if (idx === -1) return prev;
+                          const next = [...prev];
+                          const [moved] = next.splice(idx, 1);
+                          next.push(moved);
+                          return next;
+                        });
+                        setInboxTweakOpen(false);
+                        setInboxTweakText('');
+                        setSnoozeToast(
+                          `Snoozed "${stripAudioJargon(activeInboxTask.title)}" to end of inbox`
+                        );
+                        window.setTimeout(() => setSnoozeToast(null), 1800);
+                      }}
+                      title="Move to the end of your review inbox for later (S)"
+                      className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${secondaryBtnCls}`}
+                    >
+                      <span>Snooze (S)</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

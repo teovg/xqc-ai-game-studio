@@ -544,9 +544,76 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   const [lockedWidgets, setLockedWidgets] = useState<Record<string, boolean>>({});
   const [hiddenWidgets, setHiddenWidgets] = useState<Record<string, boolean>>({});
 
-  // Test Hit / State Pulse simulation trigger
+  // Test Hit / State Pulse simulation trigger + Rive-style Live HUD Event state
   const [pulseActive, setPulseActive] = useState<boolean>(false);
   const pulseTimerRef = useRef<number | null>(null);
+  const [matrixMode, setMatrixMode] = useState<boolean>(false);
+  const [longLabelsMode, setLongLabelsMode] = useState<boolean>(false);
+  const [simHp, setSimHp] = useState<number>(84);
+  const [simGold, setSimGold] = useState<number>(240);
+  const [simCooldownSec, setSimCooldownSec] = useState<number>(0);
+  const [simAlertText, setSimAlertText] = useState<string | null>(null);
+  const [copiedSwatch, setCopiedSwatch] = useState<string | null>(null);
+  const alertTimerRef = useRef<number | null>(null);
+  const cooldownTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (alertTimerRef.current !== null) window.clearTimeout(alertTimerRef.current);
+      if (cooldownTimerRef.current !== null) window.clearInterval(cooldownTimerRef.current);
+    };
+  }, []);
+
+  const triggerSimEvent = useCallback(
+    (kind: 'hit' | 'heal' | 'gold' | 'skill' | 'alert' | 'reset') => {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (kind === 'reset') {
+        setSimHp(84);
+        setSimGold(240);
+        setSimCooldownSec(0);
+        setSimAlertText(null);
+        return;
+      }
+      if (kind === 'hit') {
+        setSimHp((h) => Math.max(0, h - 25));
+        if (!reducedMotion) {
+          setPulseActive(true);
+          if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+          pulseTimerRef.current = window.setTimeout(() => setPulseActive(false), 650);
+        }
+      } else if (kind === 'heal') {
+        setSimHp((h) => Math.min(100, h + 25));
+      } else if (kind === 'gold') {
+        setSimGold((g) => Math.max(0, g - 50));
+      } else if (kind === 'skill') {
+        setSimCooldownSec(4);
+        if (cooldownTimerRef.current !== null) window.clearInterval(cooldownTimerRef.current);
+        cooldownTimerRef.current = window.setInterval(() => {
+          setSimCooldownSec((sec) => {
+            if (sec <= 1) {
+              if (cooldownTimerRef.current !== null) window.clearInterval(cooldownTimerRef.current);
+              cooldownTimerRef.current = null;
+              return 0;
+            }
+            return sec - 1;
+          });
+        }, 1000);
+      } else if (kind === 'alert') {
+        setSimAlertText(
+          longLabelsMode
+            ? 'ANCIENT LANTERN RELIC AWAKENED — DEFEND THE HOLLOW MOOR GATE'
+            : activeGame === 'last-lantern'
+            ? 'WAVE INCOMING — REFILL LANTERN OIL'
+            : 'OVERTIME — NEXT DUNK WINS'
+        );
+        if (alertTimerRef.current !== null) window.clearTimeout(alertTimerRef.current);
+        alertTimerRef.current = window.setTimeout(() => setSimAlertText(null), 2600);
+      }
+    },
+    [activeGame, longLabelsMode]
+  );
 
   // Brief status toast (Undo/Redo, Paste, Copy, Revert)
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -3675,6 +3742,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
           width={sidebarWidth}
           minWidth={180}
           maxWidth={340}
+          defaultSize={220}
           onResize={setSidebarWidth}
           darkMode={darkMode}
           ariaLabel="Resize screens sidebar"
@@ -3872,7 +3940,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
               </button>
             </div>
 
-            {/* Test Hit / State Pulse Simulation Trigger */}
+            {/* Test Hit / State Pulse + Rive-style Live HUD Event Triggers + 2x2 Matrix + Long Labels */}
             <button
               type="button"
               onClick={handleTriggerHitPulse}
@@ -3888,7 +3956,101 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
               }`}
             >
               <Zap className="w-3 h-3 shrink-0" />
-              <span>Test Hit / Pulse</span>
+              <span>Test Hit</span>
+            </button>
+
+            <div
+              role="group"
+              aria-label="Live HUD event triggers"
+              className={`flex items-center p-0.5 rounded-lg border shrink-0 ${subtleWellCls}`}
+            >
+              <button
+                type="button"
+                onClick={() => triggerSimEvent('hit')}
+                title="Simulate taking damage (-25 HP)"
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  darkMode ? 'text-rose-300 hover:bg-slate-700' : 'text-rose-700 hover:bg-white'
+                }`}
+              >
+                -25 HP
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSimEvent('heal')}
+                title="Simulate healing (+25 HP)"
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  darkMode ? 'text-emerald-300 hover:bg-slate-700' : 'text-emerald-700 hover:bg-white'
+                }`}
+              >
+                +25
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSimEvent('gold')}
+                title="Spend 50 Gold / Points"
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  darkMode ? 'text-amber-300 hover:bg-slate-700' : 'text-amber-700 hover:bg-white'
+                }`}
+              >
+                Spend
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSimEvent('skill')}
+                title="Trigger ability cooldown"
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  darkMode ? 'text-sky-300 hover:bg-slate-700' : 'text-sky-700 hover:bg-white'
+                }`}
+              >
+                Skill
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerSimEvent('alert')}
+                title="Trigger live alert banner"
+                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  darkMode ? 'text-indigo-300 hover:bg-slate-700' : 'text-indigo-700 hover:bg-white'
+                }`}
+              >
+                Alert
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMatrixMode((v) => !v)}
+              aria-pressed={matrixMode}
+              title="Preview Normal, Low Health, Boss, and Gamepad states side by side in a 2×2 grid"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                matrixMode
+                  ? darkMode
+                    ? 'bg-indigo-500/25 border-indigo-400 text-indigo-100'
+                    : 'bg-indigo-50 border-indigo-400 text-indigo-800'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
+              }`}
+            >
+              <Grid2x2 className="w-3 h-3 shrink-0" />
+              <span>2×2 Matrix</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLongLabelsMode((v) => !v)}
+              aria-pressed={longLabelsMode}
+              title="Stress-test HUD layout with extra-long item names and 999,999 counters"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                longLabelsMode
+                  ? darkMode
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                    : 'bg-amber-50 border-amber-400 text-amber-800'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
+              }`}
+            >
+              <span>Long Labels</span>
             </button>
 
             {/* Undo / Redo + Reset All Positions */}
@@ -4231,8 +4393,52 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                   />
                 )}
 
-                {/* HUD Layer(s): Single Style OR Swipe Style Compare OR Target HUD Mockup vs Live HUD */}
-                {compareActive ? (
+                {/* HUD Layer(s): 2x2 State Matrix OR Swipe Compare OR Single Live HUD */}
+                {matrixMode ? (
+                  <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-1.5 p-2 bg-slate-950/65 z-30">
+                    {(
+                      [
+                        { id: 'normal', label: 'Normal', tint: 'border-slate-600/80' },
+                        { id: 'low_health', label: 'Low Health', tint: 'border-rose-500/70' },
+                        { id: 'boss', label: 'Boss / Intense', tint: 'border-amber-400/70' },
+                        { id: 'gamepad', label: 'Gamepad', tint: 'border-sky-400/70' },
+                      ] as const
+                    ).map((cell) => (
+                      <button
+                        key={cell.id}
+                        type="button"
+                        onClick={() => {
+                          setUiState(
+                            stateOptions.find((s) => s.id === cell.id)?.id ?? stateOptions[0].id
+                          );
+                          setMatrixMode(false);
+                        }}
+                        title={`Open ${cell.label} in full view`}
+                        className={`relative rounded-lg overflow-hidden border ${cell.tint} text-left cursor-pointer group`}
+                      >
+                        {activeBackdrop.image && (
+                          <img
+                            src={activeBackdrop.image}
+                            alt={cell.label}
+                            className="absolute inset-0 w-full h-full object-cover opacity-80"
+                          />
+                        )}
+                        {cell.id === 'low_health' && (
+                          <div
+                            className="absolute inset-0 pointer-events-none"
+                            style={{ boxShadow: 'inset 0 0 36px rgba(220,38,38,0.65)' }}
+                          />
+                        )}
+                        <div className="absolute inset-0 origin-top-left scale-[0.48] w-[208%] h-[208%] pointer-events-none">
+                          {renderHudScreens(styleVariant, false)}
+                        </div>
+                        <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-black/80 text-white text-[10.5px] font-semibold group-hover:bg-indigo-600 transition-colors">
+                          {cell.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : compareActive ? (
                   <>
                     {/* Left side: Target HUD Mockup (if mockupCompare) OR Current style */}
                     <div
@@ -4280,6 +4486,38 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                   </>
                 ) : (
                   <div className="absolute inset-0">{renderHudScreens(styleVariant, true)}</div>
+                )}
+
+                {/* Live Simulated Event Status Pill + Alert Banner + Long Labels Preview */}
+                {!matrixMode && (simHp !== 84 || simGold !== 240 || simCooldownSec > 0 || longLabelsMode) && (
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/85 border border-white/15 text-white text-[11px] font-medium shadow-lg backdrop-blur-xs">
+                    <span className={simHp <= 30 ? 'text-rose-400 font-bold' : 'text-emerald-300'}>
+                      {longLabelsMode ? 'Health Points:' : 'HP'} {longLabelsMode ? `${simHp},999 / 100,000` : `${simHp}%`}
+                    </span>
+                    <span className="opacity-40">·</span>
+                    <span className="text-amber-300 tabular-nums">
+                      {longLabelsMode ? 'Ancient Lantern Gold: 999,999' : `Gold ${simGold}`}
+                    </span>
+                    {simCooldownSec > 0 && (
+                      <>
+                        <span className="opacity-40">·</span>
+                        <span className="text-sky-300 tabular-nums">Skill {simCooldownSec}s</span>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => triggerSimEvent('reset')}
+                      className="ml-1 px-1.5 py-0.2 rounded bg-white/15 hover:bg-white/25 text-[10px] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                )}
+
+                {simAlertText && !matrixMode && (
+                  <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 py-1.5 rounded-xl bg-amber-500/95 text-slate-950 text-[12px] font-bold tracking-wide shadow-xl border border-amber-200 max-w-[85%] text-center">
+                    {simAlertText}
+                  </div>
                 )}
               </div>
 
@@ -4841,6 +5079,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 width={rightPanelWidth}
                 minWidth={300}
                 maxWidth={520}
+                defaultSize={360}
                 onResize={setRightPanelWidth}
                 darkMode={darkMode}
                 ariaLabel="Resize UI direction panel"
@@ -4919,6 +5158,41 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {/* Widget Color Swatch Readout (click to copy hex) */}
+                  {activeNode && (
+                    <div
+                      className={`px-3.5 py-2 border-b flex items-center justify-between gap-2 text-[11px] ${
+                        darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-[#f3f4f6] bg-[#fafbfc]'
+                      }`}
+                    >
+                      <span className={mutedTextCls}>Palette</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(activeGame === 'last-lantern'
+                          ? ['#17120E', '#D99B4E', '#F8F1E5', '#DC2626']
+                          : ['#0F172A', '#38BDF8', '#F59E0B', '#F8FAFC']
+                        ).map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(hex);
+                              setCopiedSwatch(hex);
+                              window.setTimeout(() => setCopiedSwatch(null), 1300);
+                            }}
+                            title={`Copy ${hex}`}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-black/15 cursor-pointer text-[10px] font-mono"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-xs border border-black/20"
+                              style={{ backgroundColor: hex }}
+                            />
+                            <span>{copiedSwatch === hex ? 'Copied' : hex}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="p-3.5 space-y-3">
                     {/* 1-click Queue New Position banner when widget was dragged */}

@@ -14,6 +14,7 @@ import {
   Clipboard,
   Copy,
   CornerDownRight,
+  Download,
   ExternalLink,
   FolderOpen,
   FolderPlus,
@@ -76,6 +77,7 @@ import type { AttachedMedia } from '../components/FloatingPromptBox';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
 import { openMediaLightbox } from '../components/MediaLightbox';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { downloadJsonFile } from '../utils/colorPalette';
 import {
   StudioContextMenu,
   useContextMenu,
@@ -1614,8 +1616,14 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
   } | null>(null);
   const [hoveredTargetNodeId, setHoveredTargetNodeId] = useState<string | null>(null);
 
-  // Interactive "Play from here" walkthrough state
+  // Interactive "Play from here" walkthrough state + live resource/economy simulation
   const [playNodeId, setPlayNodeId] = useState<string | null>(null);
+  const [simResources, setSimResources] = useState<Record<string, number>>((): Record<string, number> =>
+    activeGame === 'last-lantern'
+      ? { Oil: 80, Health: 100, Scrap: 15 }
+      : { Energy: 100, Score: 0, Hype: 50 }
+  );
+  const [templateMenuOpen, setTemplateMenuOpen] = useState<boolean>(false);
   const [visitedNodeIds, setVisitedNodeIds] = useState<string[]>([]);
   const [activeEdgeKeys, setActiveEdgeKeys] = useState<string[]>([]);
 
@@ -3294,6 +3302,11 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     setPlayNodeId(startId);
     setVisitedNodeIds([startId]);
     setActiveEdgeKeys([]);
+    setSimResources(
+      activeGame === 'last-lantern'
+        ? { Oil: 80, Health: 100, Scrap: 15 }
+        : { Energy: 100, Score: 0, Hype: 50 }
+    );
     selectSingleNode(startId);
   };
 
@@ -3306,6 +3319,35 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
     setActiveEdgeKeys((prev) =>
       prev.includes(choice.edgeKey) ? prev : [...prev, choice.edgeKey]
     );
+    const targetNode = nodes.find((n) => n.id === choice.targetId);
+    const text = `${choice.label} ${targetNode?.title || ''} ${targetNode?.subtitle || ''}`.toLowerCase();
+    setSimResources((prev) => {
+      const next = { ...prev };
+      if (activeGame === 'last-lantern') {
+        if (text.includes('refill') || text.includes('camp') || text.includes('shop') || text.includes('reward')) {
+          next.Oil = Math.min(100, (next.Oil ?? 80) + 25);
+          next.Scrap = (next.Scrap ?? 15) + 10;
+        } else if (text.includes('boss') || text.includes('ambush') || text.includes('combat') || text.includes('dark')) {
+          next.Oil = Math.max(0, (next.Oil ?? 80) - 20);
+          next.Health = Math.max(0, (next.Health ?? 100) - 20);
+        } else {
+          next.Oil = Math.max(0, (next.Oil ?? 80) - 10);
+          next.Scrap = (next.Scrap ?? 15) + 5;
+        }
+      } else {
+        if (text.includes('dunk') || text.includes('score') || text.includes('win')) {
+          next.Score = (next.Score ?? 0) + 2;
+          next.Hype = Math.min(100, (next.Hype ?? 50) + 15);
+          next.Energy = Math.max(0, (next.Energy ?? 100) - 15);
+        } else if (text.includes('rest') || text.includes('upgrade') || text.includes('shop')) {
+          next.Energy = Math.min(100, (next.Energy ?? 100) + 25);
+        } else {
+          next.Energy = Math.max(0, (next.Energy ?? 100) - 10);
+          next.Hype = Math.min(100, (next.Hype ?? 50) + 5);
+        }
+      }
+      return next;
+    });
   };
 
   const handleCloseWalkthrough = () => {
@@ -4357,6 +4399,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
             width={sidebarWidth}
             minWidth={180}
             maxWidth={340}
+            defaultSize={220}
             onResize={setSidebarWidth}
             darkMode={darkMode}
             ariaLabel="Resize story and rules sidebar"
@@ -4463,8 +4506,8 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
               <Mic className="w-3 h-3 shrink-0" />
               <span>
                 {dictateActive
-                  ? 'Listening in Codex…'
-                  : 'Dictate in Codex → nodes update live'}
+                  ? 'Listening in chat…'
+                  : 'Dictate in chat → nodes update live'}
               </span>
             </button>
 
@@ -4508,21 +4551,84 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setLoopFeedbackOpen(false);
-                handleAddItem();
-              }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                darkMode
-                  ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
-                  : 'border-[#d1d5db] bg-white text-[#111827] hover:bg-[#f8f9fb]'
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add</span>
-            </button>
+            {activeView === 'story' && (
+              <button
+                type="button"
+                onClick={() => {
+                  downloadJsonFile(`${activeGame}-story-loop.json`, {
+                    gameId: activeGame,
+                    boards: graphHistory.state.boards,
+                  });
+                  showToast('Exported story loop JSON');
+                }}
+                title="Export this Story & Rules loop as JSON"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f8f9fb]'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Export</span>
+              </button>
+            )}
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoopFeedbackOpen(false);
+                  if (activeView === 'story') {
+                    setTemplateMenuOpen((v) => !v);
+                  } else {
+                    handleAddItem();
+                  }
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                    : 'border-[#d1d5db] bg-white text-[#111827] hover:bg-[#f8f9fb]'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+                {activeView === 'story' && <ChevronDown className="w-3 h-3 opacity-70" />}
+              </button>
+              {activeView === 'story' && templateMenuOpen && (
+                <div
+                  className={`absolute right-0 top-full mt-1.5 w-48 rounded-xl border p-1 z-40 shadow-xl ${
+                    darkMode
+                      ? 'bg-slate-900 border-slate-700 text-slate-100'
+                      : 'bg-white border-[#e5e7eb] text-[#111827]'
+                  }`}
+                >
+                  {(
+                    [
+                      { label: 'Core Step', title: 'New Loop Step' },
+                      { label: 'Combat Encounter', title: 'Combat Wave / Encounter' },
+                      { label: 'Shop / Upgrade', title: 'Shop & Upgrades' },
+                      { label: 'Choice / Branch', title: 'Player Choice / Fork' },
+                      { label: 'Boss / Goal', title: 'Boss Fight / Win Goal' },
+                      { label: 'Reward / Loot', title: 'Reward & Relic Drop' },
+                    ] as const
+                  ).map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => {
+                        setTemplateMenuOpen(false);
+                        addStoryNode({ title: tpl.title, startEditing: true });
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer transition-colors ${
+                        darkMode ? 'hover:bg-slate-800' : 'hover:bg-[#f3f4f6]'
+                      }`}
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -4875,7 +4981,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                       Empty loop board — your game files are untouched.
                     </p>
                     <p className={`text-[12px] max-w-sm ${mutedCls}`}>
-                      Dictate your loop in Codex, paste a screenshot (Ctrl+V), add cards below, or
+                      Dictate your loop in chat, paste a screenshot (Ctrl+V), add cards below, or
                       undo to restore the previous layout.
                     </p>
                     <div className="flex items-center gap-2">
@@ -6538,10 +6644,55 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                         <p className={`text-[11.5px] leading-snug ${mutedCls}`}>
                           {playNode.subtitle}
                         </p>
-                        <p className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
-                          Step {visitedNodeIds.length} active on path
+                        <p className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5 tabular-nums">
+                          Visited {visitedNodeIds.length}/{Math.max(1, nodes.length)} steps ·{' '}
+                          {Math.round((visitedNodeIds.length / Math.max(1, nodes.length)) * 100)}% coverage
                         </p>
                       </div>
+                    </div>
+
+                    {/* Live Economy / Resource Simulation Counters */}
+                    <div
+                      className={`rounded-lg border px-2.5 py-2 space-y-1.5 ${
+                        darkMode ? 'bg-slate-950/70 border-slate-800' : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[10px] font-semibold uppercase tracking-wider ${mutedCls}`}>
+                          Live Sim Counters
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleStartWalkthrough(nodes[0]?.id ?? playNode.id)}
+                          className={`text-[10.5px] font-medium hover:underline cursor-pointer ${mutedCls}`}
+                        >
+                          Reset Run
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Object.entries(simResources).map(([k, val]) => {
+                          const depleted = val <= 0 && k !== 'Score';
+                          return (
+                            <span
+                              key={k}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border ${
+                                depleted
+                                  ? 'bg-rose-500/20 border-rose-500/60 text-rose-400'
+                                  : darkMode
+                                  ? 'bg-slate-900 border-slate-700 text-slate-100'
+                                  : 'bg-white border-[#e5e7eb] text-[#111827]'
+                              }`}
+                            >
+                              {k}: {val}
+                            </span>
+                          );
+                        })}
+                      </div>
+                      {Object.entries(simResources).some(([k, v]) => v <= 0 && k !== 'Score') && (
+                        <div className="text-[10.5px] font-medium text-rose-500">
+                          Resource hit 0 — dead-end risk on this branch!
+                        </div>
+                      )}
                     </div>
 
                     {walkthroughChoices.length > 0 ? (
@@ -7069,6 +7220,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
                 width={rightPanelWidth}
                 minWidth={300}
                 maxWidth={520}
+                defaultSize={360}
                 onResize={setRightPanelWidth}
                 darkMode={darkMode}
                 ariaLabel="Resize direction panel"
