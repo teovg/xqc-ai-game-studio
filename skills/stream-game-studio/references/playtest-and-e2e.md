@@ -69,7 +69,7 @@ Bring the AAA studio **Asset Zoo / Test Gym** workflow directly inside the runni
 ### Rough-Draft Level Blockout → `AI Naturalize` → Parallel `N`-Variant Level Picker
 Never force a streamer to wrestle 3D gizmos for hours or steer an AI in 3D space purely by voice (*"move that wall sideways, no, center it"* — slower than doing it by hand!). Whenever the game involves spatial level design, adapt the tool to the genre (in-game **Quick Blockout Mode** for 3D platformers/physics/action games, or **Studio Canvas Spatial Level Board** for 2D/top-down/tactics/narrative games — synced cleanly):
 1. **Throw Rough Props + Universal Surface/Socket Snapping (Kill Placement Pain):**
-   - Enable surface/edge/socket snapping on **ALL structural props** (walls, floors, stairs, ramps — never just pipes!) with automatic `≥ 2–5 mm` anti-Z-fighting offsets and a 1-click **`Align & Snap`** button.
+   - Enable surface/edge/socket snapping on **ALL structural props** (walls, floors, stairs, ramps — never just pipes!) with automatic `≥ 2–5 mm` anti-Z-fighting offsets and a 1-click **`Align & Snap`** button (in Godot 4, pair with **`qwqzhanqwq/Godot-CSG-Blockout`** MIT for viewport room/door cutting, player jump/step metrics, and reversible **Freeze ↔ Unfreeze** meshes).
    - **Scoped Delete Guard:** `"Delete everything / Clear level"` MUST ONLY clear `placedProps` (never the player, camera, or spawn anchor!) with instant `Undo`.
    - Include **`Test / Ride From Here`** (spawn at the clicked prop/pin so retrying a jump never repeats the whole climb).
 2. **Freehand Drawing + Reference Images with Per-Item AI Context Notes (`1 → 2 → 3`):**
@@ -85,8 +85,8 @@ Never force a streamer to wrestle 3D gizmos for hours or steer an AI in 3D space
 ## 3. Closed-Loop Agentic Debugging Protocol (Multi-Engine AI Bridge & Watchdogs)
 
 Static code inspection and `exit 0` compiles never catch runtime physics, hitbox, animation, or state-machine bugs. Wire a **dev-only Agentic Debug Bridge** using one consistent semantic contract across engines:
-- **Web (Three.js / Phaser / Pixi / Canvas):** `window.__GAME_DEBUG__` + local dev HTTP/WS endpoint (`127.0.0.1`, Vite dev-only).
-- **Godot 4.x:** dev autoload + `godot-theatre` / `Godot-MCP` (spatial/temporal scene queries + `SubViewport`).
+- **Web (Three.js / Phaser / Pixi / Canvas):** `window.__GAME_DEBUG__` + local dev HTTP/WS endpoint (`127.0.0.1`, Vite dev-only) + **`DmitriyGolub/threejs-devtools-mcp`** (MIT, 69 real-time Three.js scene/material/shader/light/memory & Playwright tools with zero project code edits, WebGL & WebGPU).
+- **Godot 4.x:** dev autoload + **`satelliteoflove/godot-mcp`** (MIT — deterministic `run frozen=true`, `step` / `step_until`, real analog/key/mouse inputs, and cheap JSON `runtime_state digest` without burning vision tokens) + **`DeadInternetStudios/unslop-godot`** (MIT — 74 rules catching broken GDScript/scene links and testing fixes in a safe copy), alongside `godot-theatre` / `yurineko73/Godot-MCP-Native` (`gdmcp` CLI) / `hi-godot/godot-ai` + `SubViewport`.
 - **Unity:** `unity-mcp` / dev HTTP reflection bridge (`Camera.targetTexture` + PlayMode runner).
 - **Unreal Engine:** `Unreal_mcp` + `CheatManager` / console commands (`SceneCaptureComponent2D`, Functional Tests) + `debugmcp/mcp-debugger` when native C++/Rust breakpoints are needed.
 
