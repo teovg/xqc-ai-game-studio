@@ -39,6 +39,7 @@ import type {
 import type { NormalizedStudioDataset } from '../utils/studioAdapters';
 import { FloatingPromptBox, type AttachedMedia } from '../components/FloatingPromptBox';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { GameStateAudioMixer } from '../components/GameStateAudioMixer';
 import {
   playGlobalAudio,
   pauseGlobalAudio,
@@ -2929,6 +2930,9 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Interactive FMOD-style Game-State Audio Mixer Preview (Exploration / Combat / Low HP / Pause + Auto-Ducking) */}
+        <GameStateAudioMixer darkMode={darkMode} masterMuted={masterMuted} />
 
         {/* Active Audition Deck: Pitch/Speed Live Preview, Rapid Fire 5x, Flip v1<->v2, Music-Bed Balance */}
         {activeSound && (

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, ShieldAlert, Plus, Trash2, X, Check } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, Plus, Trash2, X, Check, Network } from 'lucide-react';
 import {
   parseRuleMeasurement,
   type ProjectRule,
@@ -27,6 +27,7 @@ export const ProjectRulesModal: React.FC<ProjectRulesModalProps> = ({
   const [value, setValue] = useState('');
   const [aliases, setAliases] = useState('');
   const [reason, setReason] = useState('');
+  const [impactRuleId, setImpactRuleId] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -216,8 +217,47 @@ export const ProjectRulesModal: React.FC<ProjectRulesModalProps> = ({
                       Watches: {rule.aliases.join(', ')}
                     </div>
                   )}
+                  {impactRuleId === rule.id && (
+                    <div
+                      className={`mt-2 rounded-lg border px-2.5 py-2 text-[11px] space-y-1 ${
+                        darkMode
+                          ? 'bg-indigo-950/35 border-indigo-500/40 text-indigo-200'
+                          : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                      }`}
+                    >
+                      <div className="font-semibold">What breaks or changes if edited:</div>
+                      <div className="flex flex-wrap gap-1">
+                        <span className="px-1.5 py-0.5 rounded bg-black/15">
+                          Game Bible · {rule.sourceDocTitle || 'Art Direction'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-black/15">
+                          AI Queue Conflict Guard ({rule.value})
+                        </span>
+                        {rule.aliases.slice(0, 3).map((a) => (
+                          <span key={a} className="px-1.5 py-0.5 rounded bg-black/15">
+                            Prompt keyword: “{a}”
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    title="View where this rule is enforced before changing or removing it"
+                    onClick={() => setImpactRuleId((cur) => (cur === rule.id ? null : rule.id))}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                      impactRuleId === rule.id
+                        ? 'bg-indigo-500 border-indigo-500 text-white'
+                        : darkMode
+                          ? 'bg-[#1b1b1b] border-[#3b3b3b] text-indigo-300 hover:bg-white/5'
+                          : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+                    }`}
+                  >
+                    <Network className="w-3 h-3" />
+                    <span>{2 + Math.min(3, rule.aliases.length)} places</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() =>

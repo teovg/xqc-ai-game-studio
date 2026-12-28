@@ -34,6 +34,11 @@ import {
   Link2,
 } from 'lucide-react';
 import { ResizeHandle } from '../components/ResizeHandle';
+import {
+  VisualCritiqueBar,
+  getCritiqueFilter,
+  type VisualCritiqueMode,
+} from '../components/VisualCritiqueBar';
 import { pinFloatingReference } from '../components/FloatingRefPin';
 import type {
   GalleryAssetItem,
@@ -94,6 +99,7 @@ interface GalleryTabProps {
   }) => void;
   onInspect3DModel?: (asset: GalleryAssetItem, options?: { startInMarkup?: boolean }) => void;
   onTriggerUndoToast?: (message: string, undo: () => void) => void;
+  onLockPaletteRule?: (hexSummary: string, sourceLabel: string) => void;
 }
 
 const GlbCardThumbnail: React.FC<{
@@ -300,6 +306,7 @@ const GlbCardThumbnail: React.FC<{
 export const GalleryTab: React.FC<GalleryTabProps> = ({
   dataset,
   activeGame,
+  activeProject,
   highlightAssetId,
   preferredAssetId,
   draftsByAssetId,
@@ -308,6 +315,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   onAddToReviewQueue,
   onInspect3DModel,
   onTriggerUndoToast,
+  onLockPaletteRule,
 }) => {
   const gameAssets = useMemo(
     () => dataset.galleryAssets.filter((a) => a.gameId === activeGame),
@@ -348,6 +356,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   });
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [gridDensity, setGridDensity] = useState<GridDensity>('standard');
+  const [critiqueMode, setCritiqueMode] = useState<VisualCritiqueMode>('normal');
   const [cardSize, setCardSize] = useState<number>(210);
   const [whereUsedAsset, setWhereUsedAsset] = useState<GalleryAssetItem | null>(null);
   const [whatsNewExpanded, setWhatsNewExpanded] = useState<boolean>(false);
@@ -1932,6 +1941,19 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               />
             </div>
 
+            <VisualCritiqueBar
+              mode={critiqueMode}
+              onChangeMode={setCritiqueMode}
+              sampleImageUrl={
+                selectedAssets[0]?.image ??
+                dataset.galleryAssets.find((a) => a.gameId === activeGame && a.image)?.image
+              }
+              sampleLabel={selectedAssets[0]?.name ?? activeProject.name}
+              onLockPaletteRule={onLockPaletteRule}
+              darkMode={darkMode}
+              compact
+            />
+
             <button
               type="button"
               onClick={() => setRedesignLookOpen((v) => !v)}
@@ -1991,7 +2013,10 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           <div
             ref={gridScrollRef}
             onMouseDown={handleGridMouseDown}
-            className="relative flex-1 overflow-y-auto p-4 pr-3 space-y-3 select-none"
+            style={{
+              filter: critiqueMode !== 'normal' ? getCritiqueFilter(critiqueMode) : undefined,
+            }}
+            className="relative flex-1 overflow-y-auto p-4 pr-3 space-y-3 select-none transition-[filter] duration-150"
           >
             {/* Collapsible What's New Strip */}
             {whatsNewItems.length > 0 && (

@@ -42,6 +42,7 @@ import {
   Square,
   MessageSquarePlus,
   ArrowRight,
+  Zap,
 } from 'lucide-react';
 import type {
   AbDivergenceCheck,
@@ -66,6 +67,8 @@ import {
 } from '../components/StudioContextMenu';
 import { useReviewTriage } from '../hooks/useReviewTriage';
 import { getOriginBadgeMeta, resolveTaskOrigin } from '../utils/originBadges';
+import { SpeedTriageModal } from '../components/SpeedTriageModal';
+import { BuildMilestonesStrip } from '../components/BuildMilestonesStrip';
 
 interface KanbanOfficeTabProps {
   dataset: NormalizedStudioDataset;
@@ -916,6 +919,7 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     Record<string, { id: string; text: string; done: boolean }[]>
   >({});
   const [newStepDraft, setNewStepDraft] = useState<string>('');
+  const [speedTriageOpen, setSpeedTriageOpen] = useState<boolean>(false);
   const [stepsLogOpen, setStepsLogOpen] = useState<boolean>(true);
   const [snoozeToast, setSnoozeToast] = useState<string | null>(null);
   const [lockedPassByTaskId, setLockedPassByTaskId] = useState<
@@ -2013,8 +2017,22 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden">
-      {/* LEFT / CENTER STACK: Resizable Top Kanban + Bottom Pixel Office */}
+      {/* LEFT / CENTER STACK: Playable Build Milestones + Resizable Top Kanban + Bottom Pixel Office */}
       <div ref={stackRef} className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <BuildMilestonesStrip
+          activeGame={activeGame}
+          darkMode={darkMode}
+          onRollbackBuild={(milestone) => {
+            onAddToReviewQueue({
+              targetId: `build-${milestone.buildNumber}`,
+              targetName: `${milestone.label} Rollback`,
+              tab: 'kanban',
+              note: `Rollback playable build to ${milestone.label} (${milestone.fpsP95} FPS p95 — ${milestone.summary}).`,
+              attachments: [{ name: `${milestone.label}.png`, previewUrl: milestone.screenshot }],
+              action: 'rollback',
+            });
+          }}
+        />
         {/* TOP: Clean 4-Column Kanban */}
         {!officeExpanded && (
           <section
@@ -2040,6 +2058,19 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSpeedTriageOpen(true)}
+                  title="Linear-style keyboard Speed Triage (J/K navigate · A approve · R revise · D drop)"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                    darkMode
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
+                      : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  }`}
+                >
+                  <Zap className="w-3 h-3" />
+                  <span>Speed Triage</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -4726,6 +4757,42 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
           </div>
         </div>
       )}
+      <SpeedTriageModal
+        open={speedTriageOpen}
+        onClose={() => setSpeedTriageOpen(false)}
+        tasks={gameTasks}
+        darkMode={darkMode}
+        onApproveTask={(task) => {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id ? { ...t, column: 'done', statusBadge: 'Approved', statusTone: 'emerald' } : t
+            )
+          );
+          onAddToReviewQueue({
+            targetId: task.id,
+            targetName: stripAudioJargon(task.title),
+            tab: 'kanban',
+            note: `Approved "${stripAudioJargon(task.title)}" in Speed Triage.`,
+            attachments: [],
+            action: 'approve',
+          });
+        }}
+        onReviseTask={(task, note) => {
+          onAddToReviewQueue({
+            targetId: task.id,
+            targetName: stripAudioJargon(task.title),
+            tab: 'kanban',
+            note,
+            attachments: [],
+            action: 'request-change',
+          });
+        }}
+        onDropTask={(task) => {
+          const snapshot = tasks;
+          setTasks((prev) => prev.filter((t) => t.id !== task.id));
+          onTriggerUndoToast?.(`Dropped "${stripAudioJargon(task.title)}"`, () => setTasks(snapshot));
+        }}
+      />
     </div>
   );
 };

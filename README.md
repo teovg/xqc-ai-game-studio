@@ -84,7 +84,7 @@ One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`),
 
 <p align="center">
   <img src="docs/studio-ui-hud-previewer.png" alt="Game UI and HUD Previewer with 9-Point Anchor Grid, Visual Shared Style Cards, 2x2 State Matrix, and 50/50 swipe" width="100%" /><br/>
-  <sub><strong>Game UI &amp; HUD Previewer</strong> — Live drag-to-reposition with <strong>9-Point Anchor Snap</strong>, visual <strong>Shared Style</strong> cards, <strong>2×2 State Matrix</strong>, live triggers, and <strong>50/50 Swipe</strong> over real gameplay frames.</sub>
+  <sub><strong>Game UI &amp; HUD Previewer</strong> — Live drag-to-reposition with <strong>9-Point Anchor Snap</strong>, visual <strong>Shared Style</strong> cards, <strong>Visual Critique (Value / Squint / Palette Lock)</strong>, <strong><code>v1·v2·v3</code> Version Scrub + 50% Ghost Onion Diff</strong>, <strong>2×2 State Matrix</strong>, and <strong>50/50 Swipe</strong> over real gameplay frames.</sub>
 </p>
 
 <p align="center">
@@ -94,12 +94,12 @@ One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`),
 
 <p align="center">
   <img src="docs/studio-anim-mocap.png" alt="Animation Lab with SyncSketch Grease Pencil, Event Track, Motion Arc, Google GNM Face+Body, and video2rig" width="100%" /><br/>
-  <sub><strong>Animation &amp; Mocap Lab</strong> — Frame-accurate review (Onion Skin, Grease Pencil, Motion Arc, Event/Notify track), zero-suit webcam tracking, <strong>Google GNM</strong> (Head + Body), and <strong><code>video2rig</code></strong> video-to-rig fitting.</sub>
+  <sub><strong>Animation &amp; Mocap Lab</strong> — Frame-accurate review (Onion Skin, Grease Pencil, Motion Arc, Event/Notify track), <strong>Frame.io-style Timecoded Video Review Pins</strong> (<code>.mp4</code>/<code>.webm</code>), zero-suit webcam tracking, <strong>Google GNM</strong> (Head + Body), and <strong><code>video2rig</code></strong> video-to-rig fitting.</sub>
 </p>
 
 <p align="center">
   <img src="docs/studio-sounds-lab.png" alt="Sounds Lab with real waveforms, Live Web Audio FX, Rapid-Fire and Round-Robin testing, and Global Mini-Audio Bar" width="100%" /><br/>
-  <sub><strong>Sounds Lab</strong> — Real waveforms, live FX (Dry / Cave / Radio / Underwater / Far), <strong>Rapid-Fire (5×)</strong> &amp; Round-Robin take testing, <strong>Play over music</strong>, and a persistent mini-audio bar across tabs.</sub>
+  <sub><strong>Sounds Lab</strong> — Real waveforms, <strong>FMOD-style Game-State Audio Mixer Preview</strong> (<code>Exploration</code> / <code>Combat</code> / <code>Low HP</code> / <code>Pause</code> + live <code>-6 dB</code> SFX Auto-Ducking), live FX (Dry / Cave / Radio / Underwater / Far), <strong>Rapid-Fire (5×)</strong> &amp; Round-Robin take testing, and persistent mini-audio bar.</sub>
 </p>
 
 ---

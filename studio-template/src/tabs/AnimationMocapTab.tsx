@@ -28,6 +28,7 @@ import type { AttachedMedia } from '../components/FloatingPromptBox';
 import { InteractiveGlbStage } from '../components/InteractiveGlbStage';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { isEditableTarget, useStudioHistory } from '../hooks/useStudioHistory';
+import { TimecodedVideoReview } from '../components/TimecodedVideoReview';
 import { StudioContextMenu, useContextMenu } from '../components/StudioContextMenu';
 import type { ContextMenuItem } from '../components/StudioContextMenu';
 
@@ -752,6 +753,7 @@ const PoseLoopIcon: React.FC<{ pose: PoseKind; active: boolean }> = ({ pose, act
 
 export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
   activeGame,
+  activeProject,
   darkMode,
   onAddToReviewQueue,
   onTriggerUndoToast,
@@ -832,6 +834,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
   // Onion skinning + quad view + hand pose + Wave 2D pro tools
   const [onionSkin, setOnionSkin] = useState<number>(0);
   const [ghostGrease, setGhostGrease] = useState<boolean>(true);
+  const [videoPinsOpen, setVideoPinsOpen] = useState<boolean>(false);
   const [showArcBalance, setShowArcBalance] = useState<boolean>(false);
   const [flipStageH, setFlipStageH] = useState<boolean>(false);
   const [bookmarkedFrames, setBookmarkedFrames] = useState<number[]>([12, 24]);
@@ -3247,6 +3250,20 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
         >
           <button
             type="button"
+            onClick={() => setVideoPinsOpen(true)}
+            title="Frame.io / SyncSketch Timecoded Video Review Pins — drop .mp4/.webm clips and pin exact timestamps to Queue"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              darkMode
+                ? 'bg-fuchsia-500/15 border-fuchsia-400/40 text-fuchsia-200 hover:bg-fuchsia-500/25'
+                : 'bg-fuchsia-50 border-fuchsia-300 text-fuchsia-800 hover:bg-fuchsia-100'
+            }`}
+          >
+            <Video className="w-3.5 h-3.5" />
+            <span>Video Pins</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSketchOn((v) => !v)}
             aria-pressed={sketchOn}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -4707,6 +4724,23 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
       </>
       )}
 
+      <TimecodedVideoReview
+        open={videoPinsOpen}
+        onClose={() => setVideoPinsOpen(false)}
+        clipTitle={`${activeProject.name} · ${activeMove?.label ?? 'Animation Clip'}`}
+        darkMode={darkMode}
+        onSendPinToQueue={(pin, clipName) => {
+          onAddToReviewQueue({
+            targetId: `clip-pin-${pin.id}`,
+            targetName: `${clipName} @ ${pin.timeSec.toFixed(1)}s`,
+            tab: 'anim-mocap',
+            note: `[Video Pin @ ${pin.timeSec.toFixed(1)}s, pos ${pin.xPct}%,${pin.yPct}%] ${pin.note}`,
+            attachments: [],
+            action: 'request-change',
+          });
+        }}
+      />
+
       <StudioContextMenu
         open={moveMenu.state.open}
         x={moveMenu.state.x}
@@ -4720,6 +4754,7 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             : 'Move'
         }
       />
+
       <StudioContextMenu
         open={timelineMenu.state.open}
         x={timelineMenu.state.x}

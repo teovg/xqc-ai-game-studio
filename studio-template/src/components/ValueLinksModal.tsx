@@ -5,6 +5,7 @@ import {
   EyeOff,
   FileSearch,
   FunctionSquare,
+  Network,
   Plus,
   Sliders,
   Trash2,
@@ -56,7 +57,21 @@ export const ValueLinksModal: React.FC<ValueLinksModalProps> = ({
   const [newKey, setNewKey] = useState('');
   const [newType, setNewType] = useState<DesignValueType>('ms');
   const [newVal, setNewVal] = useState('200 ms');
+  const [impactRecordId, setImpactRecordId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const getImpactLocations = (rec: DesignValueRecord): string[] => {
+    const consumers = records
+      .filter((other) => other.id !== rec.id && other.formulaInputs && Object.values(other.formulaInputs).includes(rec.id))
+      .map((other) => `Formula: ${other.label} (${other.key})`);
+    const ext = engine === 'godot' ? '.gd' : engine === 'unity' ? '.cs' : engine === 'unreal' ? '.h' : '.ts';
+    return [
+      ...consumers,
+      `Engine config: ${rec.owner.replace(/\s+/g, '')}Tuning${ext} (${rec.key})`,
+      `Game Bible · ${rec.owner}`,
+      `studio-values-1 export (${engine})`,
+    ];
+  };
 
   const resolved = useMemo(() => resolveDesignValues(records), [records]);
 
@@ -425,6 +440,23 @@ export const ValueLinksModal: React.FC<ValueLinksModalProps> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
+                            onClick={() =>
+                              setImpactRecordId((cur) => (cur === rec.id ? null : rec.id))
+                            }
+                            title="What breaks if I change this? View live dependency impact"
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                              impactRecordId === rec.id
+                                ? 'bg-indigo-500 text-white'
+                                : darkMode
+                                  ? 'text-indigo-300 bg-indigo-950/60 hover:bg-indigo-900/70'
+                                  : 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100'
+                            }`}
+                          >
+                            <Network className="w-3 h-3" />
+                            <span>{getImpactLocations(rec).length}</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => updateRecord(rec.id, { humanOnly: !rec.humanOnly })}
                             title={rec.humanOnly ? 'Human-only (excluded from exports)' : 'Mark Human-only'}
                             className={`p-1 rounded cursor-pointer ${
@@ -457,6 +489,53 @@ export const ValueLinksModal: React.FC<ValueLinksModalProps> = ({
               </tbody>
             </table>
           </div>
+
+          {impactRecordId && (() => {
+            const target = records.find((r) => r.id === impactRecordId);
+            if (!target) return null;
+            const places = getImpactLocations(target);
+            return (
+              <div
+                role="region"
+                aria-label="Dependency impact preview"
+                className={`rounded-xl border px-3.5 py-2.5 space-y-1.5 text-[12px] ${
+                  darkMode
+                    ? 'bg-indigo-950/35 border-indigo-500/40 text-indigo-100'
+                    : 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold inline-flex items-center gap-1.5">
+                    <Network className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>
+                      Impact of changing “{target.label}” — used in {places.length} places
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setImpactRecordId(null)}
+                    className="text-[11px] opacity-75 hover:opacity-100 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {places.map((p) => (
+                    <span
+                      key={p}
+                      className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-code ${
+                        darkMode
+                          ? 'bg-slate-900/80 border-indigo-400/30 text-indigo-200'
+                          : 'bg-white border-indigo-200 text-indigo-800'
+                      }`}
+                    >
+                      {p}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {driftReport && (
             <div

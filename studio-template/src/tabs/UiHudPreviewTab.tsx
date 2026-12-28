@@ -65,6 +65,12 @@ import {
   useContextMenu,
   type ContextMenuItem,
 } from '../components/StudioContextMenu';
+import {
+  VisualCritiqueBar,
+  getCritiqueFilter,
+  type VisualCritiqueMode,
+} from '../components/VisualCritiqueBar';
+import { VersionScrubStrip, type VersionOption } from '../components/VersionScrubStrip';
 import { useStudioHistory } from '../hooks/useStudioHistory';
 import { useGlobalPaste } from '../hooks/useGlobalPaste';
 import {
@@ -95,6 +101,7 @@ interface UiHudPreviewTabProps {
   darkMode: boolean;
   onAddToReviewQueue: AddToReviewQueueFn;
   onTriggerUndoToast?: (message: string, undo: () => void) => void;
+  onLockPaletteRule?: (hexSummary: string, sourceLabel: string) => void;
 }
 
 type UiScreenId =
@@ -493,6 +500,7 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   darkMode,
   onAddToReviewQueue,
   onTriggerUndoToast,
+  onLockPaletteRule,
 }) => {
   const screens = activeGame === 'last-lantern' ? LAST_LANTERN_SCREENS : SPACE_HOOPS_SCREENS;
   const backdrops = activeGame === 'last-lantern' ? LAST_LANTERN_BACKDROPS : SPACE_HOOPS_BACKDROPS;
@@ -511,6 +519,14 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   const [swipeCompare, setSwipeCompare] = useState<boolean>(false);
   const [mockupCompare, setMockupCompare] = useState<boolean>(false);
   const [swipePct, setSwipePct] = useState<number>(50);
+  const [critiqueMode, setCritiqueMode] = useState<VisualCritiqueMode>('normal');
+  const [hudVersionId, setHudVersionId] = useState<string>('v3');
+  const [hudGhostDiff, setHudGhostDiff] = useState<boolean>(false);
+  const hudVersions: VersionOption[] = [
+    { id: 'v1', label: 'v1', summary: 'Baseline wireframe HUD layout', timestamp: 'Day 1' },
+    { id: 'v2', label: 'v2', summary: 'Refined anchor spacing & bar contrast', timestamp: 'Yesterday' },
+    { id: 'v3', label: 'v3', summary: 'Current live HUD polish', timestamp: 'Live' },
+  ];
   const [textScaleIdx, setTextScaleIdx] = useState<number>(0);
 
   // Safe Area & Aspect Ratio popover (TV 5% Safe Area + 16:9 / 21:9 / 16:10)
@@ -4334,10 +4350,41 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
         <div className="flex-1 min-h-0 flex p-4 overflow-hidden">
           {/* Live Game Preview Frame + Compact Pick / Draw Dock Directly Below */}
           <main
-            className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-3 overflow-hidden ${
+            className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-2.5 overflow-hidden ${
               showRightColumn ? 'mr-2' : ''
             }`}
           >
+            {/* Visual Critique (Value / Squint / Palette Lock) + Version Scrub (v1·v2·v3 + 50% Ghost Onion Diff) */}
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 max-w-[1040px]">
+              <VisualCritiqueBar
+                mode={critiqueMode}
+                onChangeMode={setCritiqueMode}
+                sampleImageUrl={activeBackdrop.image}
+                sampleLabel={`${activeProject.name} HUD`}
+                onLockPaletteRule={onLockPaletteRule}
+                darkMode={darkMode}
+                compact
+              />
+              <VersionScrubStrip
+                versions={hudVersions}
+                activeVersionId={hudVersionId}
+                onSelectVersion={setHudVersionId}
+                ghostDiff={hudGhostDiff}
+                onToggleGhostDiff={() => setHudGhostDiff((v) => !v)}
+                onRevertToVersion={(ver) => {
+                  onAddToReviewQueue({
+                    targetId: `hud-${ver.id}`,
+                    targetName: `${activeProject.name} HUD (${ver.label})`,
+                    tab: 'ui-hud',
+                    note: `Revert Game UI HUD layout back to ${ver.label} (${ver.summary}).`,
+                    attachments: [],
+                    action: 'revert',
+                  });
+                }}
+                darkMode={darkMode}
+              />
+            </div>
+
             <div
               ref={stageRef}
               onPointerMove={handleStagePointerMove}
@@ -4353,15 +4400,33 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 darkMode ? 'border-slate-700 bg-slate-900' : 'border-[#d1d5db] bg-[#141720]'
               }`}
             >
-              {/* Real Gameplay Backdrop + HUD (with optional Vision Simulator filter) */}
+              {/* Real Gameplay Backdrop + HUD (with optional Vision Simulator + Visual Critique filter) */}
               <div
-                className="absolute inset-0"
-                style={
-                  activeVisionOption?.matrix
-                    ? { filter: `url(#studio-vision-${activeVisionOption.id})` }
-                    : undefined
-                }
+                className="absolute inset-0 transition-[filter] duration-150"
+                style={{
+                  filter:
+                    [
+                      activeVisionOption?.matrix ? `url(#studio-vision-${activeVisionOption.id})` : '',
+                      critiqueMode !== 'normal' ? getCritiqueFilter(critiqueMode) : '',
+                      hudVersionId === 'v1'
+                        ? 'saturate(0.65) contrast(0.92)'
+                        : hudVersionId === 'v2'
+                          ? 'saturate(0.88)'
+                          : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined,
+                }}
               >
+                {hudGhostDiff && (
+                  <div
+                    aria-label="50% Ghost Onion Diff overlay"
+                    className="absolute inset-0 z-25 pointer-events-none opacity-50 mix-blend-screen"
+                    style={{ transform: 'translate(3px, -2px)' }}
+                  >
+                    {renderHudScreens('current', false)}
+                  </div>
+                )}
                 {activeBackdrop.cropStyle ? (
                   <div
                     role="img"

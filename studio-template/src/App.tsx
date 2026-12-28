@@ -489,6 +489,28 @@ export default function App() {
     [activeGame]
   );
 
+  const handleLockPaletteRule = useCallback(
+    (hexSummary: string, sourceLabel: string) => {
+      const rule: ProjectRule = {
+        id: `rule-palette-${Date.now().toString(36)}`,
+        title: `Color Palette (${sourceLabel})`,
+        aliases: ['palette', 'color', 'colors', 'hue', 'tint'],
+        value: hexSummary,
+        reason: `Locked from ${sourceLabel} via Visual Critique Palette Lock`,
+        sourceDocTitle: 'Art Direction',
+        active: true,
+        updatedAt: 'Just now',
+      };
+      setRulesByGame((prev) => {
+        const next = [rule, ...(prev[activeGame] ?? [])];
+        saveProjectRules(activeGame, next);
+        return { ...prev, [activeGame]: next };
+      });
+      triggerInfoToast(`Locked palette rule: ${hexSummary}`);
+    },
+    [activeGame, triggerInfoToast]
+  );
+
   // Global shortcuts: Ctrl+K, Ctrl+Shift+P, Ctrl+Z, ?, Alt+1..8, Q, B and LIFO Escape
   useEffect(() => {
     const TAB_ORDER: StudioTab[] = [
@@ -1404,6 +1426,7 @@ export default function App() {
               setInspectStartInMarkup(options?.startInMarkup ?? true);
               setActiveTab('3d-inspect');
             }}
+            onLockPaletteRule={handleLockPaletteRule}
           />
         )}
 
@@ -1435,6 +1458,7 @@ export default function App() {
             darkMode={darkMode}
             onAddToReviewQueue={handleAddToReviewQueue}
             onTriggerUndoToast={triggerUndoToast}
+            onLockPaletteRule={handleLockPaletteRule}
           />
         )}
 
