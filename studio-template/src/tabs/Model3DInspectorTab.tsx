@@ -1995,6 +1995,49 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
   const versionMenuRef = useRef<HTMLDivElement | null>(null);
   const [shadingMode, setShadingMode] = useState<ShadingMode>('normal');
   const [surfaceMode, setSurfaceMode] = useState<SurfaceInspectMode>('lit');
+  const [lightYawDeg, setLightYawDeg] = useState<number>(38);
+  const lightDragRef = useRef<{ active: boolean; startX: number; startYaw: number }>({
+    active: false,
+    startX: 0,
+    startYaw: 38,
+  });
+
+  // Shift+1..6 PBR Channel Solo hotkeys (Lit / Albedo / Normal / Roughness / Metallic / Wire)
+  useEffect(() => {
+    const channelMap: SurfaceInspectMode[] = [
+      'lit',
+      'base-color',
+      'surface-detail',
+      'shine',
+      'metal',
+      'wire-shaded',
+    ];
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      const m = /^Digit([1-6])$/.exec(e.code);
+      if (!m) return;
+      e.preventDefault();
+      const next = channelMap[Number(m[1]) - 1];
+      if (next) {
+        setSurfaceMode(next);
+        if (next !== 'lit') setShadingMode('normal');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Rotate real Three.js Key & Rim lights around the model when lightYawDeg changes
+  useEffect(() => {
+    const lights = lightsRef.current;
+    if (!lights) return;
+    const rad = (lightYawDeg * Math.PI) / 180;
+    const keyR = 6.8;
+    lights.key.position.set(Math.sin(rad) * keyR, 6.2, Math.cos(rad) * keyR);
+    lights.rim.position.set(-Math.sin(rad) * 5.2, 4.4, -Math.cos(rad) * 5.2);
+  }, [lightYawDeg]);
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState<boolean>(false);
   const [turntableEnabled, setTurntableEnabled] = useState<boolean>(false);
   const [turntableSpeed, setTurntableSpeed] = useState<TurntableSpeed>(1);
@@ -5257,6 +5300,49 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
                   )}
                 </div>
 
+                {/* Marmoset / Substance Quick PBR Channel Solo (Shift+1..6) + Light Yaw indicator */}
+                <div
+                  role="group"
+                  aria-label="PBR Channel Solo Inspector"
+                  className={`hidden xl:inline-flex items-center p-0.5 rounded-lg border ${
+                    darkMode ? 'bg-slate-800/80 border-slate-700' : 'bg-[#f8f9fb] border-[#e5e7eb]'
+                  }`}
+                >
+                  {(
+                    [
+                      { id: 'lit', label: 'Lit', keyHint: '1' },
+                      { id: 'base-color', label: 'Albedo', keyHint: '2' },
+                      { id: 'surface-detail', label: 'Normal', keyHint: '3' },
+                      { id: 'shine', label: 'Rough', keyHint: '4' },
+                      { id: 'metal', label: 'Metal', keyHint: '5' },
+                      { id: 'wire-shaded', label: 'Wire', keyHint: '6' },
+                    ] as { id: SurfaceInspectMode; label: string; keyHint: string }[]
+                  ).map((ch) => {
+                    const active = surfaceMode === ch.id;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        aria-pressed={active}
+                        title={`Solo ${ch.label} channel (Shift+${ch.keyHint})`}
+                        onClick={() => {
+                          setSurfaceMode(ch.id);
+                          if (ch.id !== 'lit') setShadingMode('normal');
+                        }}
+                        className={`px-1.5 py-0.5 rounded text-[10.5px] font-medium cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-indigo-500 text-white font-semibold'
+                            : darkMode
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {ch.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 {/* Bounding Box Toggle */}
                 <button
                   type="button"
@@ -5466,14 +5552,51 @@ export const Model3DInspectorTab: React.FC<Model3DInspectorTabProps> = ({
         {/* STAGE HOST (3D WebGL OR 2D Image Annotation Stage — kept mounted for 0ms switching) */}
         <div
           ref={viewportHostRef}
-          onPointerDown={is3DAsset ? handleHostPointerDown : undefined}
-          onPointerMove={is3DAsset ? handleHostPointerMove : undefined}
-          onPointerUp={is3DAsset ? handleHostPointerUp : undefined}
-          onPointerLeave={is3DAsset ? handleHostPointerUp : undefined}
+          onPointerDown={(e) => {
+            if (is3DAsset && e.shiftKey) {
+              e.preventDefault();
+              e.stopPropagation();
+              lightDragRef.current = { active: true, startX: e.clientX, startYaw: lightYawDeg };
+              return;
+            }
+            if (is3DAsset) handleHostPointerDown(e);
+          }}
+          onPointerMove={(e) => {
+            if (lightDragRef.current.active) {
+              const dx = e.clientX - lightDragRef.current.startX;
+              const nextYaw = ((lightDragRef.current.startYaw + Math.round(dx * 0.85)) % 360 + 360) % 360;
+              setLightYawDeg(nextYaw);
+              return;
+            }
+            if (is3DAsset) handleHostPointerMove(e);
+          }}
+          onPointerUp={(e) => {
+            if (lightDragRef.current.active) {
+              lightDragRef.current.active = false;
+              return;
+            }
+            if (is3DAsset) handleHostPointerUp(e);
+          }}
+          onPointerLeave={(e) => {
+            lightDragRef.current.active = false;
+            if (is3DAsset) handleHostPointerUp(e);
+          }}
           className={`relative flex-1 min-w-0 min-h-0 overflow-hidden select-none ${viewportBg} ${
             showLiveStageHost ? '' : 'hidden'
           }`}
         >
+          {is3DAsset && (
+            <div
+              title="Hold Shift + Drag anywhere on the 3D viewport to rotate Key & Rim lights (Marmoset-style)"
+              className={`pointer-events-none absolute top-2.5 left-3 z-20 px-2 py-0.5 rounded-md border text-[10.5px] font-mono-code tabular-nums ${
+                darkMode
+                  ? 'bg-slate-950/80 border-slate-700 text-amber-300'
+                  : 'bg-white/85 border-slate-200 text-slate-700'
+              }`}
+            >
+              Shift+Drag Light · {lightYawDeg}°
+            </div>
+          )}
           {is3DAsset ? (
             /* Three.js WebGL stage */
             <div

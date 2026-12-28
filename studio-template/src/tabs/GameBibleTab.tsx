@@ -911,7 +911,8 @@ function renderWikiLinkedContent(
   onOpenDoc: (docId: string, opts?: { split?: boolean }) => void,
   darkMode: boolean,
   onLinkHoverStart?: (docId: string, rect: DOMRect) => void,
-  onLinkHoverEnd?: () => void
+  onLinkHoverEnd?: () => void,
+  onCreateGhostDoc?: (title: string) => void
 ): React.ReactNode {
   const parts = safeHtml.split(/(\[\[[^\]]+\]\])/g);
   if (parts.length === 1) {
@@ -930,15 +931,26 @@ function renderWikiLinkedContent(
         d.slug.toLowerCase() === rawTarget.toLowerCase()
     );
     if (!targetDoc) {
+      // Obsidian-style Ghost Link: click to auto-create the referenced Game Bible page!
       return (
-        <span
+        <button
           key={idx}
-          className={`px-1 rounded text-[0.95em] ${
-            darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
+          type="button"
+          onMouseUp={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onCreateGhostDoc?.(rawTarget);
+          }}
+          title={`Ghost link — "${rawTarget}" does not exist yet. Click to create this page.`}
+          className={`inline-flex items-center gap-1 mx-0.5 px-1.5 py-0 rounded-md text-[0.92em] font-medium align-baseline border border-dashed transition-colors cursor-pointer ${
+            darkMode
+              ? 'bg-slate-800/60 border-slate-600 text-slate-300 hover:border-indigo-400 hover:text-indigo-200'
+              : 'bg-slate-50 border-slate-300 text-slate-600 hover:border-indigo-400 hover:text-indigo-700'
           }`}
         >
-          {label}
-        </span>
+          <Plus className="w-2.5 h-2.5 shrink-0 opacity-75" />
+          <span>{label}</span>
+        </button>
       );
     }
     return (
@@ -2344,6 +2356,48 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
       }
     },
     [vaultDocs, activeGame, activeDocId, splitDocId]
+  );
+
+  const handleCreateGhostDoc = useCallback(
+    (title: string) => {
+      const cleanTitle = title.trim();
+      if (!cleanTitle) return;
+      const slug =
+        cleanTitle
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || `doc-${Date.now().toString(36)}`;
+      const newDoc: BibleDoc = {
+        id: `ghost-${slug}-${Date.now().toString(36)}`,
+        slug,
+        title: cleanTitle,
+        fileName: `${slug}.md`,
+        parentId: activeDoc.id,
+        tags: ['Core'],
+        properties: {
+          status: 'Draft',
+          owner: 'Creator',
+          version: 'v0.1',
+          lastUpdated: 'Just now',
+        },
+        sections: [
+          {
+            id: `sec-${Date.now().toString(36)}`,
+            title: 'Overview',
+            summary: `Created from ghost link inside [[${activeDoc.title}]]. Describe the player goal, rules, or visual look here.`,
+            origin: 'Streamer pick',
+            linkedNodeId: 'n-human-1',
+            bullets: [],
+          },
+        ],
+      };
+      setVaultByGame((prev) => ({
+        ...prev,
+        [activeGame]: [...prev[activeGame], newDoc],
+      }));
+      handleOpenDoc(newDoc.id);
+    },
+    [activeGame, activeDoc.id, activeDoc.title, handleOpenDoc]
   );
 
   const handleCommitRenameDoc = useCallback(
@@ -6146,7 +6200,8 @@ export const GameBibleTab: React.FC<GameBibleTabProps> = ({
                   handleOpenDocOrSplit,
                   darkMode,
                   handleLinkHoverStart,
-                  handleLinkHoverEnd
+                  handleLinkHoverEnd,
+                  handleCreateGhostDoc
                 )}
               </p>
               {sec.callouts && sec.callouts.length > 0 && (

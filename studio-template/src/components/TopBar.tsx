@@ -23,7 +23,10 @@ import {
   Volume2,
   VolumeX,
   Keyboard,
+  Zap,
+  CircleDot,
 } from 'lucide-react';
+import type { StudioMacro } from '../utils/studioMacros';
 import type { GameId, GameProjectMeta } from '../types/studio';
 import {
   hasStudioLinkDrag,
@@ -80,6 +83,10 @@ interface TopBarProps {
     previewUrl?: string;
   }) => void;
   onDropWorkspaceLink?: (source: StudioLinkEndpoint, targetTab: StudioTab) => void;
+  macros?: StudioMacro[];
+  onRunMacro?: (macro: StudioMacro) => void;
+  onAddMacro?: (macro: Omit<StudioMacro, 'id'>) => void;
+  onOpenPieMenu?: (x: number, y: number) => void;
   updateAvailable?: boolean;
   onReloadStudio?: () => void;
 }
@@ -124,12 +131,19 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenDailies,
   onDropItemToQueue,
   onDropWorkspaceLink,
+  macros = [],
+  onRunMacro,
+  onAddMacro,
+  onOpenPieMenu,
   updateAvailable = false,
   onReloadStudio,
 }) => {
   const aiName = assistantName?.trim() ? assistantName.trim() : 'AI';
   const [queueDragOver, setQueueDragOver] = useState(false);
   const [linkDropTab, setLinkDropTab] = useState<StudioTab | null>(null);
+  const [macroMenuOpen, setMacroMenuOpen] = useState(false);
+  const [newMacroLabel, setNewMacroLabel] = useState('');
+  const [newMacroPrompt, setNewMacroPrompt] = useState('');
   const activeTabBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Keep the active workspace tab scrolled into view when the window resizes
@@ -741,6 +755,136 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Keyboard className="w-3.5 h-3.5" />
           </button>
+        )}
+
+        {/* Blender-style Radial Pie Menu trigger (Alt+Space) */}
+        {onOpenPieMenu && (
+          <button
+            type="button"
+            onClick={(e) => onOpenPieMenu(e.clientX, e.clientY + 60)}
+            title="Radial Pie Menu for this workspace (Alt+Space)"
+            aria-label="Open Radial Pie Menu"
+            className={`w-6.5 h-6.5 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${utilBtnCls}`}
+          >
+            <CircleDot className="w-3.5 h-3.5 text-fuchsia-400" />
+          </button>
+        )}
+
+        {/* Reaper-style 1-Click Custom Macros popover */}
+        {onRunMacro && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMacroMenuOpen((v) => !v)}
+              aria-expanded={macroMenuOpen}
+              title="1-Click Custom AI Macros (Reaper-style)"
+              aria-label="Custom Macros"
+              className={`w-6.5 h-6.5 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                macroMenuOpen
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                  : utilBtnCls
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-400" />
+            </button>
+            {macroMenuOpen && (
+              <div
+                role="dialog"
+                aria-label="Custom 1-Click Macros"
+                className={`fixed top-13 right-4 z-[85] w-80 rounded-2xl border shadow-2xl p-3 space-y-2 ${
+                  darkMode
+                    ? 'bg-[#1b1b1b] border-[#353535] text-slate-100'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-semibold inline-flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-amber-400" />
+                    1-Click Custom Macros
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMacroMenuOpen(false)}
+                    className="text-[11px] opacity-65 hover:opacity-100 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="space-y-1">
+                  {macros.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        onRunMacro(m);
+                        setMacroMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-2.5 py-2 rounded-xl border transition-colors cursor-pointer ${
+                        darkMode
+                          ? 'bg-[#222222] border-[#353535] hover:border-amber-400/50 hover:bg-[#2a2a2a]'
+                          : 'bg-slate-50 border-slate-200 hover:bg-amber-50/70'
+                      }`}
+                    >
+                      <div className="text-[12px] font-semibold">{m.label}</div>
+                      <div className={`text-[11px] line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                        {m.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                {onAddMacro && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newMacroLabel.trim() || !newMacroPrompt.trim()) return;
+                      onAddMacro({
+                        label: newMacroLabel.trim(),
+                        description: newMacroPrompt.trim().slice(0, 64),
+                        tab: activeTab,
+                        action: 'request-change',
+                        prompt: newMacroPrompt.trim(),
+                      });
+                      setNewMacroLabel('');
+                      setNewMacroPrompt('');
+                    }}
+                    className="pt-2 border-t border-black/10 dark:border-white/10 space-y-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={newMacroLabel}
+                      onChange={(e) => setNewMacroLabel(e.target.value)}
+                      placeholder="New macro name..."
+                      className={`w-full h-7.5 px-2 rounded-lg border text-[11.5px] outline-none ${
+                        darkMode
+                          ? 'bg-[#161616] border-[#3b3b3b] text-white'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newMacroPrompt}
+                        onChange={(e) => setNewMacroPrompt(e.target.value)}
+                        placeholder="Prompt sent on click..."
+                        className={`flex-1 h-7.5 px-2 rounded-lg border text-[11.5px] outline-none ${
+                          darkMode
+                            ? 'bg-[#161616] border-[#3b3b3b] text-white'
+                            : 'bg-white border-slate-200 text-slate-900'
+                        }`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={!newMacroLabel.trim() || !newMacroPrompt.trim()}
+                        className="px-2.5 h-7.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Ask your AI (Clean Neutral Raised Surface) */}

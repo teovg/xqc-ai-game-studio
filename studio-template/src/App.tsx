@@ -41,6 +41,18 @@ import {
   type RuleConflictMatch,
 } from './utils/projectRules';
 import { addWorkspaceLink, type StudioLinkEndpoint } from './utils/workspaceLinks';
+import { QuickPeekModal, type QuickPeekPayload } from './components/QuickPeekModal';
+import { RadialPieMenu, type PieMenuAction } from './components/RadialPieMenu';
+import {
+  areUiTicksEnabled,
+  playUiTick,
+  setUiTicksEnabled,
+} from './utils/uiSoundTicks';
+import {
+  loadStudioMacros,
+  saveStudioMacros,
+  type StudioMacro,
+} from './utils/studioMacros';
 import {
   getPendingGlbCount,
   subscribeGlbQueue,
@@ -220,6 +232,26 @@ export default function App() {
       action?: ReviewQueueAction;
     };
   } | null>(null);
+  const [uiTicksEnabled, setUiTicksEnabledState] = useState<boolean>(() => areUiTicksEnabled());
+  const [quickPeekItem, setQuickPeekItem] = useState<QuickPeekPayload | null>(null);
+  const [pieMenuState, setPieMenuState] = useState<{ open: boolean; x: number; y: number }>({
+    open: false,
+    x: 720,
+    y: 420,
+  });
+  const [macrosByGame, setMacrosByGame] = useState<Record<GameId, StudioMacro[]>>(() => ({
+    'last-lantern': loadStudioMacros('last-lantern'),
+    'space-hoops': loadStudioMacros('space-hoops'),
+  }));
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 720, y: 420 });
+
+  useEffect(() => {
+    const track = (e: MouseEvent) => {
+      pointerPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener('mousemove', track, { passive: true });
+    return () => window.removeEventListener('mousemove', track);
+  }, []);
   const [liveStatus, setLiveStatus] = useState<StudioLiveStatus>('demo');
   const [assistantName, setAssistantName] = useState<string>('AI');
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
@@ -489,6 +521,31 @@ export default function App() {
     [activeGame]
   );
 
+  const activeMacros = macrosByGame[activeGame] ?? [];
+
+  const handleAddMacro = useCallback(
+    (draft: Omit<StudioMacro, 'id'>) => {
+      const nextMacro: StudioMacro = { ...draft, id: `macro-${Date.now().toString(36)}` };
+      setMacrosByGame((prev) => {
+        const next = [nextMacro, ...(prev[activeGame] ?? [])];
+        saveStudioMacros(activeGame, next);
+        return { ...prev, [activeGame]: next };
+      });
+      playUiTick('approve', masterMuted);
+      triggerInfoToast(`Saved macro "${nextMacro.label}"`);
+    },
+    [activeGame, masterMuted, triggerInfoToast]
+  );
+
+  const handleToggleUiTicks = useCallback(() => {
+    setUiTicksEnabledState((prev) => {
+      const next = !prev;
+      setUiTicksEnabled(next);
+      if (next) playUiTick('snap', masterMuted);
+      return next;
+    });
+  }, [masterMuted]);
+
   const handleLockPaletteRule = useCallback(
     (hexSummary: string, sourceLabel: string) => {
       const rule: ProjectRule = {
@@ -527,6 +584,17 @@ export default function App() {
       const isEditable = isEditableTarget(e.target);
       const mod = e.ctrlKey || e.metaKey;
       const lower = e.key.toLowerCase();
+
+      if (e.altKey && !mod && e.code === 'Space') {
+        e.preventDefault();
+        playUiTick('click', masterMuted);
+        setPieMenuState((prev) => ({
+          open: !prev.open,
+          x: pointerPosRef.current.x,
+          y: pointerPosRef.current.y,
+        }));
+        return;
+      }
 
       if (mod && e.shiftKey && lower === 'p') {
         e.preventDefault();
@@ -568,7 +636,11 @@ export default function App() {
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
         // Strict LIFO: close only the topmost open layer
-        if (pendingRuleConflict) {
+        if (pieMenuState.open) {
+          setPieMenuState((p) => ({ ...p, open: false }));
+        } else if (quickPeekItem) {
+          setQuickPeekItem(null);
+        } else if (pendingRuleConflict) {
           setPendingRuleConflict(null);
         } else if (rulesModalOpen) {
           setRulesModalOpen(false);
@@ -592,6 +664,54 @@ export default function App() {
       }
 
       if (isEditable || mod || e.altKey) return;
+
+      if (e.code === 'Space' && (activeTab === 'gallery' || activeTab === 'kanban')) {
+        const layerOpen =
+          shortcutsOpen ||
+          dailiesOpen ||
+          searchOpen ||
+          helpOpen ||
+          askAiOpen ||
+          rulesModalOpen ||
+          pieMenuState.open ||
+          document.querySelector('[role="dialog"], [role="menu"]') !== null;
+        if (!layerOpen) {
+          e.preventDefault();
+          playUiTick('click', masterMuted);
+          if (activeTab === 'gallery') {
+            const firstAsset =
+              dataset.galleryAssets.find((a) => a.id === highlightId) ??
+              dataset.galleryAssets.find((a) => a.gameId === activeGame);
+            if (firstAsset) {
+              setQuickPeekItem({
+                id: firstAsset.id,
+                title: firstAsset.name,
+                subtitle: `${activeProject.name} · ${firstAsset.category}`,
+                badge: firstAsset.qaBadge,
+                description: firstAsset.lastPrompt,
+                image: firstAsset.image,
+                tab: 'gallery',
+              });
+            }
+          } else {
+            const firstTask =
+              dataset.tasks.find((t) => t.id === highlightId) ??
+              dataset.tasks.find((t) => t.gameId === activeGame);
+            if (firstTask) {
+              setQuickPeekItem({
+                id: firstTask.id,
+                title: firstTask.title,
+                subtitle: `${activeProject.name} · ${firstTask.statusBadge}`,
+                badge: firstTask.column,
+                description: firstTask.userPromptQuote,
+                image: firstTask.proof?.afterImage ?? firstTask.thumbnail,
+                tab: 'kanban',
+              });
+            }
+          }
+          return;
+        }
+      }
 
       if (e.key === '?') {
         e.preventDefault();
@@ -793,6 +913,21 @@ export default function App() {
       commitToReviewQueue(entry);
     },
     [activeGame, rulesByGame, commitToReviewQueue]
+  );
+
+  const handleRunMacro = useCallback(
+    (macro: StudioMacro) => {
+      playUiTick('snap', masterMuted);
+      commitToReviewQueue({
+        targetId: macro.id,
+        targetName: `Macro: ${macro.label}`,
+        tab: macro.tab,
+        note: macro.prompt,
+        attachments: [],
+        action: macro.action,
+      });
+    },
+    [masterMuted, commitToReviewQueue]
   );
 
   const handleDropWorkspaceLink = useCallback(
@@ -1222,6 +1357,13 @@ export default function App() {
           setSearchOpen(true);
         }}
         onDropWorkspaceLink={handleDropWorkspaceLink}
+        macros={activeMacros}
+        onRunMacro={handleRunMacro}
+        onAddMacro={handleAddMacro}
+        onOpenPieMenu={(x, y) => {
+          playUiTick('click', masterMuted);
+          setPieMenuState({ open: true, x, y });
+        }}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         masterMuted={masterMuted}
@@ -1640,6 +1782,24 @@ export default function App() {
         activeRulesCount={activeRulesCount}
         readingSizeLabel={readingSizeLabel}
         onCycleReadingSize={handleCycleReadingSize}
+        uiTicksEnabled={uiTicksEnabled}
+        onToggleUiTicks={handleToggleUiTicks}
+        macros={activeMacros}
+        onRunMacro={handleRunMacro}
+        onQuickPeekItem={(item) => setQuickPeekItem(item)}
+        onQueueItemTweak={(item) => {
+          handleAddToReviewQueue({
+            targetId: item.id,
+            targetName: item.label,
+            tab: item.tab,
+            note: `Review and refine "${item.label}".`,
+            attachments: [],
+            action: 'request-change',
+          });
+        }}
+        onOpenPieMenu={() =>
+          setPieMenuState({ open: true, x: window.innerWidth / 2, y: window.innerHeight / 2 })
+        }
         onResetLayout={handleResetLayout}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         onToggleQueue={() => setQueueDrawerOpen((v) => !v)}
@@ -1659,6 +1819,77 @@ export default function App() {
           setActiveTab(tab);
           setHighlightId(selectId ?? null);
         }}
+      />
+
+      {/* Linear-style Space QuickLook Peek Modal */}
+      <QuickPeekModal
+        item={quickPeekItem}
+        onClose={() => setQuickPeekItem(null)}
+        darkMode={darkMode}
+        onOpenFull={(item) => {
+          setActiveTab(item.tab);
+          setHighlightId(item.id);
+        }}
+        onQueueTweak={(item) => {
+          handleAddToReviewQueue({
+            targetId: item.id,
+            targetName: item.title,
+            tab: item.tab,
+            note: `Polish "${item.title}" after Quick Peek review.`,
+            attachments: item.image ? [{ name: item.title, previewUrl: item.image }] : [],
+            action: 'request-change',
+          });
+        }}
+      />
+
+      {/* Blender-style Radial Pie Menu (Alt+Space) */}
+      <RadialPieMenu
+        open={pieMenuState.open}
+        x={pieMenuState.x}
+        y={pieMenuState.y}
+        title={activeTab.toUpperCase()}
+        darkMode={darkMode}
+        onClose={() => setPieMenuState((p) => ({ ...p, open: false }))}
+        actions={
+          [
+            {
+              id: 'pie-search',
+              label: 'Quick Jump',
+              onSelect: () => {
+                setSearchMode('everything');
+                setSearchOpen(true);
+              },
+            },
+            {
+              id: 'pie-actions',
+              label: 'Actions',
+              onSelect: () => {
+                setSearchMode('actions');
+                setSearchOpen(true);
+              },
+            },
+            {
+              id: 'pie-rules',
+              label: `Rules (${activeRulesCount})`,
+              onSelect: () => setRulesModalOpen(true),
+            },
+            {
+              id: 'pie-dailies',
+              label: 'Dailies Reel',
+              onSelect: () => setDailiesOpen(true),
+            },
+            {
+              id: 'pie-queue',
+              label: 'Review Queue',
+              onSelect: () => setQueueDrawerOpen((v) => !v),
+            },
+            {
+              id: 'pie-theme',
+              label: darkMode ? 'Light Mode' : 'Charcoal Dark',
+              onSelect: () => setDarkMode((v) => !v),
+            },
+          ] satisfies PieMenuAction[]
+        }
       />
 
       {/* Confirmed Project Rules Manager */}

@@ -64,7 +64,7 @@ One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`),
 
 <p align="center">
   <img src="docs/studio-ideas-canvas.png" alt="Live Multi-Board Ideas Canvas with pink prompt notes, inline Ask AI, Risk cards, nested sub-boards, and Sketch a Level" width="100%" /><br/>
-  <sub><strong>Live Ideas Canvas (<code>@trq212</code> Craft)</strong> — Nested sub-boards, pink handwritten notes with inline <strong>✦ Ask AI</strong>, per-option <strong>Risk:</strong> cards, <strong>✓ Pick / ✕ Cross out</strong>, freehand sketching + ref pinning, and <strong>Sketch a Level</strong>.</sub>
+  <sub><strong>Live Ideas Canvas (<code>@trq212</code> Craft)</strong> — Nested sub-boards, pink handwritten notes with inline <strong>✦ Ask AI</strong>, per-option <strong>Risk:</strong> cards, <strong>PureRef 1-Click Tidy Pack</strong>, <strong>Procreate QuickShape Hold-to-Straighten</strong>, <strong>Miro Frame-to-Frame Present Tour</strong>, <strong>Drag to Link</strong>, and <strong>Sketch a Level</strong>.</sub>
 </p>
 
 <p align="center">
@@ -79,7 +79,7 @@ One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`),
 
 <p align="center">
   <img src="docs/studio-3d-markup.png" alt="3D Inspector with v1 vs v2 Compare, 3D pins, Lens FOV, Surface diagnostics, and bottom Drawing Dock" width="100%" /><br/>
-  <sub><strong>3D/2D Inspector &amp; Draw-Over Markup</strong> — Synced <strong>v1 vs v2</strong> compare, numbered 3D pins, Lens FOV, Surface/UV/MatCap/Wire+Shaded views, circle fixes right on the model, and drop refs at your cursor.</sub>
+  <sub><strong>3D/2D Inspector &amp; Draw-Over Markup</strong> — Synced <strong>v1 vs v2</strong> compare, <strong>Marmoset <code>Shift+Drag</code> Light Rotation</strong>, <strong>PBR Channel Solo (<code>Shift+1–6</code>)</strong>, numbered 3D pins, Lens FOV, UV/MatCap/Wire+Shaded views, and draw-over markup.</sub>
 </p>
 
 <p align="center">
@@ -89,7 +89,7 @@ One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`),
 
 <p align="center">
   <img src="docs/studio-systems-story.png" alt="Visual Gameplay Loop Builder with bold arrows, nested sub-boards, live Bible sync, and Hit-Juice preview" width="100%" /><br/>
-  <sub><strong>Story &amp; Rules (Visual Gameplay Loops)</strong> — Draggable visual loop cards with editable arrow labels, nested sub-boards, two-way <strong>Game Bible</strong> sync, live economy simulation, and <strong>When → Then</strong> Hit-Juice tuning.</sub>
+  <sub><strong>Story &amp; Rules (Visual Gameplay Loops)</strong> — Draggable visual loop cards with editable arrow labels, nested sub-boards, two-way <strong>Game Bible</strong> sync, <strong>Machinations-style 100-Run Monte Carlo Economy Sim</strong>, and <strong>When → Then</strong> Hit-Juice tuning.</sub>
 </p>
 
 <p align="center">

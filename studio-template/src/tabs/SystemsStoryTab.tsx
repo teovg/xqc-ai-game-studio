@@ -77,6 +77,7 @@ import type { AttachedMedia } from '../components/FloatingPromptBox';
 import { InlineMediaPrompt } from '../components/InlineMediaPrompt';
 import { openMediaLightbox } from '../components/MediaLightbox';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { EconomyMonteCarloPanel } from '../components/EconomyMonteCarloPanel';
 import { downloadJsonFile } from '../utils/colorPalette';
 import {
   StudioContextMenu,
@@ -1646,6 +1647,7 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
   const [shakingRuleId, setShakingRuleId] = useState<string | null>(null);
   const [activePieceKey, setActivePieceKey] = useState<string | null>(null);
   const [dictateActive, setDictateActive] = useState<boolean>(false);
+  const [monteCarloOpen, setMonteCarloOpen] = useState<boolean>(false);
   const [jumpFeedback, setJumpFeedback] = useState<boolean>(false);
   const [justQueued, setJustQueued] = useState<boolean>(false);
 
@@ -4492,6 +4494,22 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
 
             <button
               type="button"
+              onClick={() => setMonteCarloOpen((v) => !v)}
+              aria-pressed={monteCarloOpen}
+              title="Machinations.io-style 100-run Monte Carlo economy & resource balance simulator"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                monteCarloOpen
+                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                  : darkMode
+                    ? 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200 hover:bg-indigo-500/25'
+                    : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+              }`}
+            >
+              <span>Monte Carlo Sim</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setDictateActive((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 dictateActive
@@ -4684,6 +4702,25 @@ export const SystemsStoryTab: React.FC<SystemsStoryTabProps> = ({
               <ArrowLeft className="w-3 h-3" />
               <span>Up one level</span>
             </button>
+          </div>
+        )}
+
+        {monteCarloOpen && (
+          <div className="px-4 py-2.5 border-b border-black/10 dark:border-white/10 shrink-0">
+            <EconomyMonteCarloPanel
+              activeGame={activeGame}
+              darkMode={darkMode}
+              onQueueBalanceNote={(note) =>
+                onAddToReviewQueue({
+                  targetId: `mc-balance-${activeGame}`,
+                  targetName: `${activeGame === 'space-hoops' ? 'Space Hoops' : 'The Last Lantern'} Economy Balance`,
+                  tab: 'systems',
+                  note,
+                  attachments: [],
+                  action: 'request-change',
+                })
+              }
+            />
           </div>
         )}
 

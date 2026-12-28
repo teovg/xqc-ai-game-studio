@@ -63,6 +63,7 @@ import {
 import { extractImagePalette, downloadJsonFile } from '../utils/colorPalette';
 import { pinFloatingReference } from '../components/FloatingRefPin';
 import { startStudioLinkDrag, useWorkspaceLinks } from '../utils/workspaceLinks';
+import { playUiTick } from '../utils/uiSoundTicks';
 import type {
   CanvasEdgeData,
   CanvasNodeData,
@@ -1031,6 +1032,63 @@ const SketchLevelModal: React.FC<{
     };
   };
 
+  const strokePointsRef = useRef<{ x: number; y: number }[]>([]);
+  const holdTimerRef = useRef<number | null>(null);
+  const [quickShapeToast, setQuickShapeToast] = useState<string | null>(null);
+
+  const snapQuickShape = useCallback(() => {
+    const pts = strokePointsRef.current;
+    const canvas = canvasRef.current;
+    const snap = snapshotsRef.current[snapshotsRef.current.length - 1];
+    if (!canvas || !snap || pts.length < 8) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    const distEnd = Math.hypot(last.x - first.x, last.y - first.y);
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const bw = maxX - minX;
+    const bh = maxY - minY;
+    if (bw < 18 && bh < 18) return;
+
+    ctx.putImageData(snap, 0, 0);
+    const strokeColor = erasing ? SKETCH_BG_COLOR : activeBrush.color;
+    ctx.save();
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = brushSize;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    let label = 'Straight Line';
+    if (distEnd < Math.max(42, Math.hypot(bw, bh) * 0.28) && bw > 24 && bh > 24) {
+      // Closed loop -> smooth ellipse / circle
+      ctx.beginPath();
+      ctx.ellipse((minX + maxX) / 2, (minY + maxY) / 2, bw / 2, bh / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      label = 'QuickShape Circle';
+    } else {
+      // Open path -> razor-straight line
+      ctx.beginPath();
+      ctx.moveTo(first.x, first.y);
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    playUiTick('snap');
+    setQuickShapeToast(`Procreate QuickShape · ${label}`);
+    window.setTimeout(() => setQuickShapeToast(null), 1600);
+  }, [erasing, activeBrush.color, brushSize]);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const canvas = canvasRef.current;
@@ -1042,6 +1100,8 @@ const SketchLevelModal: React.FC<{
     const pt = getCanvasPoint(e);
     drawingRef.current = true;
     lastPtRef.current = pt;
+    strokePointsRef.current = [pt];
+    if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
 
     const strokeColor = erasing ? SKETCH_BG_COLOR : activeBrush.color;
     ctx.save();
@@ -1072,12 +1132,24 @@ const SketchLevelModal: React.FC<{
     ctx.stroke();
     ctx.restore();
 
+    strokePointsRef.current.push(pt);
     lastPtRef.current = pt;
+
+    // Hold-to-Straighten: pause pointer 360ms at stroke end to snap clean line/circle
+    if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = window.setTimeout(() => {
+      if (drawingRef.current) snapQuickShape();
+    }, 360);
   };
 
   const handlePointerUp = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
     drawingRef.current = false;
     lastPtRef.current = null;
+    strokePointsRef.current = [];
   };
 
   const handleExportToAi = () => {
@@ -1119,6 +1191,14 @@ const SketchLevelModal: React.FC<{
             <h2 id="sketch-level-modal-title" className="text-[14px] font-semibold whitespace-nowrap">
               Sketch a Level
             </h2>
+            {quickShapeToast && (
+              <span className="px-2 py-0.5 rounded-full bg-indigo-500 text-white text-[11px] font-semibold">
+                {quickShapeToast}
+              </span>
+            )}
+            <span className="hidden md:inline text-[11px] opacity-65">
+              Hold 0.35s at end of stroke to QuickShape straighten
+            </span>
             <input
               type="text"
               value={title}
@@ -1648,6 +1728,8 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
   const contextMenu = useContextMenu<CanvasContextTarget>();
 
   const { links: workspaceLinks } = useWorkspaceLinks(activeProject.id);
+  const [presentMode, setPresentMode] = useState<boolean>(false);
+  const [presentIdx, setPresentIdx] = useState<number>(0);
   const [activeTool, setActiveTool] = useState<CanvasTool>('select');
   const isDrawingToolActive = DRAW_TOOLS.has(activeTool);
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
@@ -5924,6 +6006,78 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
 
             <button
               type="button"
+              onClick={() => {
+                if (nodes.length === 0) return;
+                const sorted = [...nodes].sort((a, b) => a.y - b.y || a.x - b.x);
+                const cols = Math.min(3, Math.max(1, Math.ceil(Math.sqrt(sorted.length))));
+                const gapX = 34;
+                const gapY = 34;
+                const colX = 80;
+                const colWidth = 310;
+                const rowHeights: number[] = [];
+                sorted.forEach((n, idx) => {
+                  const r = Math.floor(idx / cols);
+                  const h = n.image ? 260 : 160;
+                  rowHeights[r] = Math.max(rowHeights[r] ?? 0, h);
+                });
+                const packed = sorted.map((n, idx) => {
+                  const col = idx % cols;
+                  const row = Math.floor(idx / cols);
+                  let y = 80;
+                  for (let r = 0; r < row; r++) y += (rowHeights[r] ?? 220) + gapY;
+                  return { ...n, x: colX + col * (colWidth + gapX), y };
+                });
+                setNodes(() => packed, 'Tidy Pack board');
+                playUiTick('snap');
+                showToast('PureRef Tidy Pack — aligned board into a clean grid (Ctrl+Z to undo)');
+                window.setTimeout(() => fitAll(), 40);
+              }}
+              title="PureRef-style 1-click Tidy Pack: neatly align all cards on this board into a clean grid"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xs text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                darkMode
+                  ? 'bg-slate-900/95 border-slate-700 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white/95 border-[#e4e2da] text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <Grid3X3 className="w-3.5 h-3.5 opacity-80 text-indigo-400" />
+              <span>Tidy Pack</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (nodes.length === 0) return;
+                const next = !presentMode;
+                setPresentMode(next);
+                setPresentIdx(0);
+                if (next && viewportRef.current) {
+                  const target = nodes[0];
+                  const rect = viewportRef.current.getBoundingClientRect();
+                  const z = 1.08;
+                  const nx = rect.width / 2 - (target.x + (target.w ?? 280) / 2) * z;
+                  const ny = rect.height / 2 - (target.y + 110) * z;
+                  scaleRef.current = z;
+                  panRef.current = { x: nx, y: ny };
+                  setScale(z);
+                  setPan({ x: nx, y: ny });
+                  playUiTick('snap');
+                }
+              }}
+              title="Miro-style Frame-to-Frame Presentation Tour (glide smoothly between cards for stream demos)"
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xs text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                presentMode
+                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                  : darkMode
+                    ? 'bg-slate-900/95 border-slate-700 text-slate-100 hover:bg-slate-800'
+                    : 'bg-white/95 border-[#e4e2da] text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5 opacity-85" />
+              <span>{presentMode ? 'Presenting' : 'Present'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={fitAll}
               title="Fit all cards on this board into view (Shift+1)"
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-xs text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -5952,6 +6106,83 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Miro-style Frame-to-Frame Presentation HUD Bar */}
+        {presentMode && nodes.length > 0 && (
+          <div
+            role="region"
+            aria-label="Canvas Presentation Tour"
+            onMouseDown={(e) => e.stopPropagation()}
+            className={`absolute bottom-5 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-2xl border shadow-2xl flex items-center gap-3 ${
+              darkMode
+                ? 'bg-[#1b1b1b]/95 border-indigo-400/50 text-slate-100'
+                : 'bg-white/95 border-slate-300 text-slate-900'
+            }`}
+          >
+            <span className="text-[11.5px] font-semibold text-indigo-400 tabular-nums">
+              Frame {presentIdx + 1} / {nodes.length}
+            </span>
+            <span className="text-[12px] font-semibold max-w-[220px] truncate">
+              {nodes[presentIdx]?.title || nodes[presentIdx]?.caption || 'Board Frame'}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const prev = (presentIdx - 1 + nodes.length) % nodes.length;
+                  setPresentIdx(prev);
+                  const target = nodes[prev];
+                  if (target && viewportRef.current) {
+                    const rect = viewportRef.current.getBoundingClientRect();
+                    const z = 1.08;
+                    const nx = rect.width / 2 - (target.x + (target.w ?? 280) / 2) * z;
+                    const ny = rect.height / 2 - (target.y + 110) * z;
+                    scaleRef.current = z;
+                    panRef.current = { x: nx, y: ny };
+                    setScale(z);
+                    setPan({ x: nx, y: ny });
+                    playUiTick('click');
+                  }
+                }}
+                className="px-2 py-1 rounded-lg border border-black/10 dark:border-white/15 text-[11.5px] font-medium cursor-pointer hover:bg-indigo-500 hover:text-white"
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = (presentIdx + 1) % nodes.length;
+                  setPresentIdx(next);
+                  const target = nodes[next];
+                  if (target && viewportRef.current) {
+                    const rect = viewportRef.current.getBoundingClientRect();
+                    const z = 1.08;
+                    const nx = rect.width / 2 - (target.x + (target.w ?? 280) / 2) * z;
+                    const ny = rect.height / 2 - (target.y + 110) * z;
+                    scaleRef.current = z;
+                    panRef.current = { x: nx, y: ny };
+                    setScale(z);
+                    setPan({ x: nx, y: ny });
+                    playUiTick('click');
+                  }
+                }}
+                className="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11.5px] font-semibold cursor-pointer"
+              >
+                Next →
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPresentMode(false);
+                  fitAll();
+                }}
+                className="ml-1 px-2 py-1 rounded-lg text-[11.5px] opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                Exit
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Floating Multi-Select Align / Distribute / Tidy / Group Toolbar */}
         {selectedNodeIds.length >= 2 && (

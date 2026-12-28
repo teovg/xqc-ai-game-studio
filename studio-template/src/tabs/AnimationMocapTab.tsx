@@ -3506,6 +3506,76 @@ export const AnimationMocapTab: React.FC<AnimationMocapTabProps> = ({
             </div>
           </div>
 
+          {/* DaVinci Resolve-style Dual Timeline: Full-Clip Macro Bar + Micro ±10f Precision Frame Strip */}
+          {(() => {
+            const minMicro = Math.max(0, currentFrame - 10);
+            const maxMicro = Math.min(totalFrames, minMicro + 20);
+            const microFrames: number[] = [];
+            for (let f = minMicro; f <= maxMicro; f++) microFrames.push(f);
+            const winLeftPct = (minMicro / Math.max(1, totalFrames)) * 100;
+            const winWidthPct = ((maxMicro - minMicro) / Math.max(1, totalFrames)) * 100;
+            return (
+              <div
+                role="region"
+                aria-label="Dual Timeline Macro and Micro Zoom"
+                className={`rounded-lg border px-2.5 py-1.5 space-y-1.5 ${wellCls}`}
+              >
+                <div className="flex items-center gap-2 text-[10px]">
+                  <span className={`font-semibold uppercase tracking-wide shrink-0 ${mutedCls}`}>
+                    Macro (0–{totalFrames})
+                  </span>
+                  <div
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                      setIsPlaying(false);
+                      setCurrentFrame(Math.round(ratio * totalFrames));
+                    }}
+                    className={`relative flex-1 h-2.5 rounded-full overflow-hidden cursor-pointer ${
+                      darkMode ? 'bg-slate-800' : 'bg-slate-200'
+                    }`}
+                  >
+                    <div
+                      style={{ left: `${winLeftPct}%`, width: `${Math.max(8, winWidthPct)}%` }}
+                      className="absolute inset-y-0 rounded-full bg-indigo-500/35 border border-indigo-400"
+                    />
+                    <div
+                      style={{ left: `${(currentFrame / Math.max(1, totalFrames)) * 100}%` }}
+                      className="absolute inset-y-0 w-0.5 bg-rose-500"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  <span className={`text-[10px] font-semibold uppercase tracking-wide shrink-0 mr-1 ${mutedCls}`}>
+                    Micro ±10f
+                  </span>
+                  {microFrames.map((f) => {
+                    const isCur = f === currentFrame;
+                    return (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => {
+                          setIsPlaying(false);
+                          setCurrentFrame(f);
+                        }}
+                        className={`min-w-[24px] h-5 px-1 rounded text-[10px] font-mono-code tabular-nums transition-colors cursor-pointer ${
+                          isCur
+                            ? 'bg-rose-500 text-white font-bold'
+                            : darkMode
+                              ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Clickable Phase-Beat Bands + Multi-Range Highlight Track */}
           <div className="space-y-1.5">
             <div

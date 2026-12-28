@@ -62,7 +62,7 @@ Save reusable upgrades to `~/.stream-game-studio/learned-playbook.md` and `~/.st
   Keep 1 engine-integrator writer (and 1 `app/` integrator); swarm only isolated tasks; auto-import QA-approved assets safely.
   Use risk-tiered review (green auto-apply, yellow live play, red backup + migration check) and route live feedback to the active worker; immediately cancel or redirect superseded subagents.
 - **Cross-tab live promotion flow:** `Canvas` (`✦ Done:`) → promotes locked visuals to `Game Bible` & `Assets`; `Story & Rules` (`Build this step → Queue`, `action: "build-step"`) → creates `Tasks` card & marks node `Building` → upon approval flips node to `In Game`; `Dailies` reel & keyboard triage (`A` approve · `R` request change · `←/→` next) plus global `Ctrl+V` screenshot paste work across workspaces.
-- **Contract files:** `.studio/project-id`, `.studio/setup-state.json`, `.studio/tasks.json`, `.studio/canvas.json`, `.studio/manifest.json`, `.studio/ui-screens.json`, `.studio/story-rules.json`, `.studio/animations.json`,
+- **Contract files:** `.studio/project-id`, `.studio/setup-state.json`, `.studio/tasks.json`, `.studio/canvas.json`, `.studio/manifest.json`, `.studio/ui-screens.json`, `.studio/story-rules.json`, `.studio/animations.json`, `.studio/level-metrics.json`,
   `.studio/live-tweaks.json`, `.studio/review-queue.json`, `.studio/queue-acks.json`, `.studio/inbox-state.json`,
   `.studio/last-session.json`, `.studio/last-crash.log`, `.studio/art-standard.md`.
 - **Live-wired Studio:** `studio-template/` is a starting shell with demo data. Wire every tab/action to real `server.mjs` / `studioLocalPlugin` endpoints and live files, removing mocks so zero dead buttons remain.

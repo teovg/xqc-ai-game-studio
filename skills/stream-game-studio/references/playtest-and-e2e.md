@@ -68,7 +68,8 @@ Bring the AAA studio **Asset Zoo / Test Gym** workflow directly inside the runni
 
 ### Rough-Draft Level Blockout → `AI Naturalize` → Parallel `N`-Variant Level Picker
 Never force a streamer to wrestle 3D gizmos for hours or steer an AI in 3D space purely by voice (*"move that wall sideways, no, center it"* — slower than doing it by hand!). Whenever the game involves spatial level design, adapt the tool to the genre (in-game **Quick Blockout Mode** for 3D platformers/physics/action games, or **Studio Canvas Spatial Level Board** for 2D/top-down/tactics/narrative games — synced cleanly):
-1. **Throw Rough Props + Universal Surface/Socket Snapping (Kill Placement Pain):**
+1. **Metric Presets (`.studio/level-metrics.json`) + Universal Surface/Socket Snapping (Kill Placement Pain):**
+   - Before generating ANY level geometry, write **`.studio/level-metrics.json`** (inspired by `LDtk`/`TrenchBroom` metrics: `playerHeight`, `playerRadius`, `eyeHeight`, `maxJumpHeight`, `maxJumpDist`, `minDoorWidth`, `doorHeight`, `stepHeight`, `maxSlopeDeg`, `coverHeight`). Every tool (`Bob 3D`, `Godot-CSG-Blockout`, `LDtk`, `TrenchBroom`, and all 3 parallel level worktrees) MUST read `.studio/level-metrics.json` so doorways, stairs, and jumps always match real character physics.
    - Enable surface/edge/socket snapping on **ALL structural props** (walls, floors, stairs, ramps — never just pipes!) with automatic `≥ 2–5 mm` anti-Z-fighting offsets and a 1-click **`Align & Snap`** button (in Godot 4, pair with **`qwqzhanqwq/Godot-CSG-Blockout`** MIT for viewport room/door cutting, player jump/step metrics, and reversible **Freeze ↔ Unfreeze** meshes).
    - **Scoped Delete Guard:** `"Delete everything / Clear level"` MUST ONLY clear `placedProps` (never the player, camera, or spawn anchor!) with instant `Undo`.
    - Include **`Test / Ride From Here`** (spawn at the clicked prop/pin so retrying a jump never repeats the whole climb).

@@ -23,7 +23,15 @@ import {
   RotateCcw,
   ShieldCheck,
   Type,
+  Zap,
+  Eye,
+  MessageSquarePlus,
+  Pin,
+  Copy,
+  Volume1,
 } from 'lucide-react';
+import type { StudioMacro } from '../utils/studioMacros';
+import type { QuickPeekPayload } from './QuickPeekModal';
 import type { GameId } from '../types/studio';
 import type { NormalizedStudioDataset } from '../utils/studioAdapters';
 import type { StudioTab } from './TopBar';
@@ -47,6 +55,13 @@ interface CommandPaletteProps {
   activeRulesCount?: number;
   readingSizeLabel?: string;
   onCycleReadingSize?: () => void;
+  uiTicksEnabled?: boolean;
+  onToggleUiTicks?: () => void;
+  macros?: StudioMacro[];
+  onRunMacro?: (macro: StudioMacro) => void;
+  onQuickPeekItem?: (item: QuickPeekPayload) => void;
+  onQueueItemTweak?: (item: { id?: string; label: string; tab: StudioTab }) => void;
+  onOpenPieMenu?: () => void;
   assistantName?: string;
   storyNodes?: { id: string; label: string; gameId: GameId }[];
   uiScreens?: { id: string; label: string; gameId: GameId }[];
@@ -101,6 +116,7 @@ interface PaletteItem {
   group:
     | 'Go to'
     | 'Recent'
+    | 'Macros'
     | 'Actions'
     | 'Canvas Zones'
     | 'Game Bible'
@@ -113,6 +129,7 @@ interface PaletteItem {
   game?: GameId;
   tab?: StudioTab;
   targetId?: string;
+  previewImage?: string;
   action?: () => void;
   /** For Recent copies: the original item's group/id so icons stay accurate. */
   iconGroup?: PaletteItem['group'];
@@ -138,6 +155,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   activeRulesCount = 0,
   readingSizeLabel = 'Default (100%)',
   onCycleReadingSize,
+  uiTicksEnabled = true,
+  onToggleUiTicks,
+  macros = [],
+  onRunMacro,
+  onQuickPeekItem,
+  onQueueItemTweak,
+  onOpenPieMenu,
   assistantName,
   storyNodes,
   uiScreens,
@@ -146,6 +170,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState('');
   const [paletteMode, setPaletteMode] = useState<'everything' | 'actions'>(initialMode);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [contextItem, setContextItem] = useState<PaletteItem | null>(null);
   const [showAllGames, setShowAllGames] = useState(false);
   const [recentIds, setRecentIds] = useState<string[]>(() => readRecentIds());
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -154,8 +179,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (!open) {
       setQuery('');
       setSelectedIndex(0);
+      setContextItem(null);
     } else {
       setPaletteMode(initialMode);
+      setContextItem(null);
       setRecentIds(readRecentIds());
     }
   }, [open, initialMode]);
@@ -243,6 +270,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         action: () => onCycleReadingSize?.(),
       },
       {
+        id: 'act-ui-ticks',
+        label: `UI Sound Ticks · ${uiTicksEnabled ? 'On' : 'Off'}`,
+        sublabel: 'Linear-style subtle haptic audio clicks on approve, snap & actions',
+        keywords: 'sound ticks haptic micro audio feedback click linear',
+        group: 'Actions',
+        action: () => onToggleUiTicks?.(),
+      },
+      {
+        id: 'act-pie-menu',
+        label: 'Open Radial Pie Menu (Alt+Space)',
+        sublabel: 'Blender-style radial quick actions around cursor for this tab',
+        keywords: 'pie radial menu blender quick actions cursor',
+        group: 'Actions',
+        action: () => onOpenPieMenu?.(),
+      },
+      ...macros.map((m) => ({
+        id: `macro-${m.id}`,
+        label: `Run Macro: ${m.label}`,
+        sublabel: m.description,
+        keywords: `macro custom action reaper ${m.label} ${m.description}`,
+        group: 'Macros' as const,
+        action: () => onRunMacro?.(m),
+      })),
+      {
         id: 'act-reset-layout',
         label: 'Reset Panel Layout',
         sublabel: 'Put every panel back in its default spot',
@@ -289,10 +340,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: `asset-${asset.id}`,
         label: asset.name,
         sublabel: `${asset.gameId === 'last-lantern' ? 'The Last Lantern' : 'Space Hoops'} · ${asset.qaBadge}`,
+        keywords: `3d model asset ${asset.qaBadge} ${asset.status}`,
         group: '3D & Assets',
         game: asset.gameId,
         tab: 'gallery',
         targetId: asset.id,
+        previewImage: asset.image,
       });
     }
     for (const task of dataset.tasks) {
@@ -376,21 +429,54 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     activeRulesCount,
     readingSizeLabel,
     onCycleReadingSize,
+    uiTicksEnabled,
+    onToggleUiTicks,
+    macros,
+    onRunMacro,
+    onOpenPieMenu,
     assistantName,
   ]);
 
   const filtered = useMemo(() => {
     const rawQ = query.trim().toLowerCase();
-    // Raycast/VS Code style: Actions tab or leading ">" shows only studio actions.
+    // Raycast/VS Code style: Actions tab or leading ">" shows only studio actions & macros.
     const actionMode = paletteMode === 'actions' || rawQ.startsWith('>');
     const strippedQ = rawQ.startsWith('>') ? rawQ.slice(1).trim() : rawQ;
-    const q = strippedQ.startsWith('#') ? strippedQ.slice(1).trim() : strippedQ;
+
+    // Unity-style typed search filters: t:3d, t:sfx, t:doc, t:task, t:anim, t:macro, s:review
+    const tokens = strippedQ.split(/\s+/).filter(Boolean);
+    let typeFilter: string | null = null;
+    let statusFilter: string | null = null;
+    const textTokens: string[] = [];
+    for (const tok of tokens) {
+      if (tok.startsWith('t:') && tok.length > 2) typeFilter = tok.slice(2);
+      else if (tok.startsWith('s:') && tok.length > 2) statusFilter = tok.slice(2);
+      else textTokens.push(tok.startsWith('#') ? tok.slice(1) : tok);
+    }
+    const q = textTokens.join(' ').trim();
+
+    const matchesTyped = (i: PaletteItem): boolean => {
+      if (typeFilter) {
+        if ((typeFilter === '3d' || typeFilter === 'asset') && i.group !== '3D & Assets') return false;
+        if ((typeFilter === 'sfx' || typeFilter === 'sound') && i.group !== 'Sounds Lab') return false;
+        if ((typeFilter === 'doc' || typeFilter === 'bible') && i.group !== 'Game Bible') return false;
+        if (typeFilter === 'task' && i.group !== 'Kanban Tasks') return false;
+        if (typeFilter === 'anim' && i.group !== 'Animations') return false;
+        if (typeFilter === 'macro' && i.group !== 'Macros') return false;
+      }
+      if (statusFilter) {
+        const hay = `${i.sublabel} ${i.keywords ?? ''}`.toLowerCase();
+        if (!hay.includes(statusFilter)) return false;
+      }
+      return true;
+    };
+
     const gameScoped = items.filter(
-      (i) => showAllGames || !i.game || i.game === activeGame
+      (i) => (showAllGames || !i.game || i.game === activeGame) && matchesTyped(i)
     );
     if (actionMode) {
       return gameScoped
-        .filter((i) => i.group === 'Actions')
+        .filter((i) => i.group === 'Actions' || i.group === 'Macros')
         .filter(
           (i) =>
             !q ||
@@ -401,7 +487,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         )
         .slice(0, 24);
     }
-    if (!q) {
+    if (!q && !typeFilter && !statusFilter) {
       const recents: PaletteItem[] = [];
       for (const rid of recentIds) {
         const found = gameScoped.find((i) => i.id === rid);
@@ -415,11 +501,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           });
         }
       }
-      return [...recents, ...gameScoped.slice(0, 16)];
+      return [...recents, ...gameScoped.slice(0, 18)];
     }
     return gameScoped
       .filter(
         (i) =>
+          !q ||
           i.label.toLowerCase().includes(q) ||
           i.sublabel.toLowerCase().includes(q) ||
           i.group.toLowerCase().includes(q) ||
@@ -452,7 +539,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (contextItem) {
+        setContextItem(null);
+        return;
+      }
       onClose();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      if (contextItem) {
+        setContextItem(null);
+      } else {
+        const target = filtered[selectedIndex];
+        if (target && target.tab) setContextItem(target);
+      }
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (filtered.length > 0) {
@@ -483,10 +582,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
     const grp = item.iconGroup ?? item.group;
     const iid = item.iconId ?? item.id;
+    if (grp === 'Macros') {
+      return <Zap className="w-3.5 h-3.5 text-amber-400" />;
+    }
     if (grp === 'Actions') {
       if (iid === 'act-dailies') return <Clapperboard className="w-3.5 h-3.5 text-rose-500" />;
       if (iid === 'act-project-rules') return <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />;
       if (iid === 'act-reading-size') return <Type className="w-3.5 h-3.5 text-indigo-400" />;
+      if (iid === 'act-ui-ticks') return <Volume1 className="w-3.5 h-3.5 text-sky-400" />;
+      if (iid === 'act-pie-menu') return <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />;
       if (iid === 'act-reset-layout') return <RotateCcw className="w-3.5 h-3.5 text-amber-600" />;
       if (iid === 'act-theme') return darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />;
       if (iid === 'act-queue') return <ListChecks className="w-3.5 h-3.5 text-rose-500" />;
@@ -570,11 +674,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         <div
-          className={`px-4 py-1.5 border-b flex items-center justify-between gap-2 text-[11.5px] ${
+          className={`px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${
             darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-100 bg-slate-50/70'
           }`}
         >
-          <div className="flex items-center gap-1" role="tablist" aria-label="Command palette scope">
+          <div className="flex items-center gap-1 flex-wrap" role="tablist" aria-label="Command palette scope">
             {(['everything', 'actions'] as const).map((m) => {
               const active = paletteMode === m;
               return (
@@ -598,11 +702,136 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </button>
               );
             })}
+            {/* Unity-style quick typed filter chips */}
+            {paletteMode === 'everything' && (
+              <div className="ml-1 flex items-center gap-1 flex-wrap">
+                {['t:3d', 't:sfx', 't:doc', 't:task', 't:macro', 's:review'].map((chip) => {
+                  const active = query.toLowerCase().includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() =>
+                        setQuery((cur) =>
+                          cur.toLowerCase().includes(chip)
+                            ? cur.replace(new RegExp(chip, 'ig'), '').trim()
+                            : `${chip} ${cur}`.trim()
+                        )
+                      }
+                      className={`px-1.5 py-0.5 rounded font-mono-code text-[10px] cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-indigo-500 text-white font-semibold'
+                          : darkMode
+                            ? 'bg-slate-800 text-slate-400 hover:text-slate-100'
+                            : 'bg-slate-200/70 text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <span className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Ctrl+K · Ctrl+Shift+P
+            Tab · item actions
           </span>
         </div>
+
+        {/* Raycast-style Contextual Action Sub-Menu for highlighted item (Tab) */}
+        {contextItem && contextItem.tab && (
+          <div
+            role="region"
+            aria-label="Contextual Item Actions"
+            className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 ${
+              darkMode ? 'bg-indigo-950/35 border-indigo-500/40' : 'bg-indigo-50 border-indigo-200'
+            }`}
+          >
+            <span className="text-[12px] font-semibold truncate max-w-[220px]">
+              Actions for “{contextItem.label}”
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => executeItem(contextItem)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-semibold cursor-pointer"
+              >
+                <ArrowRight className="w-3 h-3" />
+                <span>Open</span>
+              </button>
+              {onQuickPeekItem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onQuickPeekItem({
+                      id: contextItem.targetId ?? contextItem.id,
+                      title: contextItem.label,
+                      subtitle: contextItem.sublabel,
+                      image: contextItem.previewImage,
+                      tab: contextItem.tab!,
+                    });
+                    onClose();
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                    darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <Eye className="w-3 h-3 text-indigo-400" />
+                  <span>Quick Peek</span>
+                </button>
+              )}
+              {onQueueItemTweak && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onQueueItemTweak({
+                      id: contextItem.targetId,
+                      label: contextItem.label,
+                      tab: contextItem.tab!,
+                    });
+                    onClose();
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                    darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <MessageSquarePlus className="w-3 h-3 text-rose-400" />
+                  <span>Queue Tweak</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(`[[${contextItem.label}]]`).catch(() => {});
+                  setContextItem(null);
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <Copy className="w-3 h-3" />
+                <span>Copy Ref</span>
+              </button>
+              {contextItem.previewImage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    import('./FloatingRefPin').then((m) =>
+                      m.pinFloatingReference(contextItem.previewImage!, contextItem.label)
+                    );
+                    onClose();
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                    darkMode ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <Pin className="w-3 h-3 text-amber-400" />
+                  <span>Pin Ref</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         <div ref={listRef} className="max-h-[370px] overflow-y-auto p-2 space-y-1">
           {filtered.length === 0 ? (

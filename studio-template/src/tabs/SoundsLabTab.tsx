@@ -40,6 +40,7 @@ import type { NormalizedStudioDataset } from '../utils/studioAdapters';
 import { FloatingPromptBox, type AttachedMedia } from '../components/FloatingPromptBox';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { GameStateAudioMixer } from '../components/GameStateAudioMixer';
+import { LoudnessBudgetMatrix } from '../components/LoudnessBudgetMatrix';
 import {
   playGlobalAudio,
   pauseGlobalAudio,
@@ -2933,6 +2934,22 @@ export const SoundsLabTab: React.FC<SoundsLabTabProps> = ({
 
         {/* Interactive FMOD-style Game-State Audio Mixer Preview (Exploration / Combat / Low HP / Pause + Auto-Ducking) */}
         <GameStateAudioMixer darkMode={darkMode} masterMuted={masterMuted} />
+
+        {/* Wwise / FMOD Voice Budget, -14 LUFS / -6 dB Loudness & Round-Robin Fatigue Audit Matrix */}
+        <LoudnessBudgetMatrix
+          sounds={gameSounds}
+          darkMode={darkMode}
+          onQueueNormalize={(summary) =>
+            onAddToReviewQueue({
+              targetId: `audio-loudness-${activeGame}`,
+              targetName: 'Audio Loudness & Round-Robin Audit',
+              tab: 'sounds',
+              note: summary,
+              attachments: [],
+              action: 'request-change',
+            })
+          }
+        />
 
         {/* Active Audition Deck: Pitch/Speed Live Preview, Rapid Fire 5x, Flip v1<->v2, Music-Bed Balance */}
         {activeSound && (

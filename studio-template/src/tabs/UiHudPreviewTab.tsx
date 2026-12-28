@@ -3956,7 +3956,22 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
               </button>
             </div>
 
-            {/* Test Hit / State Pulse + Rive-style Live HUD Event Triggers + 2x2 Matrix + Long Labels */}
+            {/* Test Hit / State Pulse + Figma Alt+Hover Redlines + Live HUD Event Triggers */}
+            <button
+              type="button"
+              onClick={() => setAltHeld((v) => !v)}
+              aria-pressed={altHeld}
+              title="Toggle Figma-style px Spacing Redlines on hover (or hold Alt)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                altHeld
+                  ? 'bg-rose-500 border-rose-500 text-white'
+                  : darkMode
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#374151] hover:bg-white'
+              }`}
+            >
+              <span>Redlines (Alt)</span>
+            </button>
             <button
               type="button"
               onClick={handleTriggerHitPulse}
