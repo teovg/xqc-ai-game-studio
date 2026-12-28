@@ -1,10 +1,22 @@
 export type SplitDirection = 'right' | 'down';
+export type SplitEdge = 'left' | 'right' | 'up' | 'down';
 export type PaneViewMode = 'edit' | 'markdown' | 'preview';
+
+export interface PaneTab {
+  docId: string;
+  mode: PaneViewMode;
+}
+
+export interface PaneTabDrag {
+  docId: string;
+  fromPaneId?: number;
+}
 
 export interface SplitPaneLeaf {
   id: number;
   docId: string;
   mode: PaneViewMode;
+  tabs: PaneTab[];
 }
 
 export interface SplitPaneFork {
@@ -29,7 +41,7 @@ export function isFork(node: SplitPaneNode): node is SplitPaneFork {
 }
 
 export function createInitialLayout(docId: string, mode: PaneViewMode = 'edit'): SplitPaneLayout {
-  return { root: { id: 1, docId, mode }, activeId: 1 };
+  return { root: { id: 1, docId, mode, tabs: [{ docId, mode }] }, activeId: 1 };
 }
 
 export function getPaneLeaves(node: SplitPaneNode): SplitPaneLeaf[] {
@@ -53,7 +65,7 @@ function replaceNode(
 export function splitPane(
   layout: SplitPaneLayout,
   sourceId: number,
-  axis: SplitDirection,
+  edge: SplitEdge,
   docId?: string,
   mode?: PaneViewMode
 ): SplitPaneLayout {
@@ -61,17 +73,17 @@ export function splitPane(
   const source = leaves.find((p) => p.id === sourceId);
   if (!source || leaves.length >= MAX_SPLIT_PANES) return layout;
   const nextId = Math.max(...leaves.map((p) => p.id), 0) + 1;
+  const targetDoc = docId ?? source.docId;
+  const targetMode = mode ?? source.mode;
   const nextLeaf: SplitPaneLeaf = {
     id: nextId,
-    docId: docId ?? source.docId,
-    mode: mode ?? source.mode,
+    docId: targetDoc,
+    mode: targetMode,
+    tabs: [{ docId: targetDoc, mode: targetMode }],
   };
-  const nextRoot = replaceNode(layout.root, source, {
-    axis,
-    ratio: 0.5,
-    first: source,
-    second: nextLeaf,
-  });
+  const axis: SplitDirection = edge === 'left' || edge === 'right' ? 'right' : 'down';
+  const [first, second] = edge === 'left' || edge === 'up' ? [nextLeaf, source] : [source, nextLeaf];
+  const nextRoot = replaceNode(layout.root, source, { axis, ratio: 0.5, first, second });
   return nextRoot ? { root: nextRoot, activeId: nextId } : layout;
 }
 
@@ -88,6 +100,74 @@ export function closePane(layout: SplitPaneLayout, targetId: number): SplitPaneL
   };
 }
 
+export function openTabInPane(
+  layout: SplitPaneLayout,
+  paneId: number,
+  docId: string,
+  mode?: PaneViewMode,
+  keepExisting = true
+): SplitPaneLayout {
+  const leaves = getPaneLeaves(layout.root);
+  const pane = leaves.find((p) => p.id === paneId);
+  if (!pane) return layout;
+  const existing = pane.tabs.find((t) => t.docId === docId);
+  const nextMode = mode ?? existing?.mode ?? pane.mode;
+  let tabs: PaneTab[];
+  if (existing) {
+    tabs = pane.tabs.map((t) => (t.docId === docId ? { ...t, mode: nextMode } : t));
+  } else if (keepExisting) {
+    tabs = [...pane.tabs, { docId, mode: nextMode }];
+  } else {
+    tabs = pane.tabs.map((t) => (t.docId === pane.docId ? { docId, mode: nextMode } : t));
+  }
+  const nextRoot = replaceNode(layout.root, pane, { ...pane, docId, mode: nextMode, tabs });
+  return nextRoot ? { root: nextRoot, activeId: paneId } : layout;
+}
+
+export function closeTabInPane(layout: SplitPaneLayout, paneId: number, docId: string): SplitPaneLayout {
+  const leaves = getPaneLeaves(layout.root);
+  const pane = leaves.find((p) => p.id === paneId);
+  if (!pane || !pane.tabs.some((t) => t.docId === docId)) return layout;
+  if (pane.tabs.length <= 1) return closePane(layout, paneId);
+  const idx = pane.tabs.findIndex((t) => t.docId === docId);
+  const tabs = pane.tabs.filter((t) => t.docId !== docId);
+  const nextActive = pane.docId === docId ? (tabs[idx] ?? tabs[idx - 1]) : tabs.find((t) => t.docId === pane.docId) ?? tabs[0];
+  const nextRoot = replaceNode(layout.root, pane, {
+    ...pane,
+    docId: nextActive.docId,
+    mode: nextActive.mode,
+    tabs,
+  });
+  return nextRoot ? { ...layout, root: nextRoot } : layout;
+}
+
+export function placeTab(
+  layout: SplitPaneLayout,
+  drag: PaneTabDrag,
+  targetPaneId: number,
+  edge?: SplitEdge
+): SplitPaneLayout {
+  const leaves = getPaneLeaves(layout.root);
+  const target = leaves.find((p) => p.id === targetPaneId);
+  const source = drag.fromPaneId !== undefined ? leaves.find((p) => p.id === drag.fromPaneId) : undefined;
+  if (!target) return layout;
+  const movingMode = source?.tabs.find((t) => t.docId === drag.docId)?.mode ?? target.mode;
+  const samePane = source && source.id === target.id;
+  const removeFromSource = Boolean(source && (!samePane || (edge && source.tabs.length > 1)));
+
+  if (edge) {
+    if (leaves.length >= MAX_SPLIT_PANES) return layout;
+    const split = splitPane(layout, targetPaneId, edge, drag.docId, movingMode);
+    return removeFromSource && source ? closeTabInPane(split, source.id, drag.docId) : split;
+  }
+
+  let next = openTabInPane(layout, targetPaneId, drag.docId, movingMode, true);
+  if (removeFromSource && source) {
+    next = closeTabInPane(next, source.id, drag.docId);
+  }
+  return next;
+}
+
 export function updatePane(
   layout: SplitPaneLayout,
   targetId: number,
@@ -96,7 +176,18 @@ export function updatePane(
   const leaves = getPaneLeaves(layout.root);
   const target = leaves.find((p) => p.id === targetId);
   if (!target) return layout;
-  const nextRoot = replaceNode(layout.root, target, { ...target, ...patch });
+  const nextDocId = patch.docId ?? target.docId;
+  const nextMode = patch.mode ?? target.mode;
+  const hasDoc = target.tabs.some((t) => t.docId === nextDocId);
+  const tabs = hasDoc
+    ? target.tabs.map((t) => (t.docId === nextDocId ? { ...t, mode: nextMode } : t))
+    : [...target.tabs, { docId: nextDocId, mode: nextMode }];
+  const nextRoot = replaceNode(layout.root, target, {
+    ...target,
+    docId: nextDocId,
+    mode: nextMode,
+    tabs,
+  });
   return nextRoot ? { ...layout, root: nextRoot } : layout;
 }
 
@@ -110,99 +201,4 @@ export function resizePaneAtPath(layout: SplitPaneLayout, path: string, ratio: n
   if (!isFork(node) || node.ratio === clamped) return layout;
   const nextRoot = replaceNode(layout.root, node, { ...node, ratio: clamped });
   return nextRoot ? { ...layout, root: nextRoot } : layout;
-}
-
-export interface PaneRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-export interface PositionedPane {
-  pane: SplitPaneLeaf;
-  rect: PaneRect;
-}
-
-export interface PositionedDivider {
-  path: string;
-  axis: SplitDirection;
-  rect: PaneRect;
-  startCoord: number;
-  space: number;
-  minSize: number;
-  maxSize: number;
-}
-
-/**
- * Produces a flat list of pane rectangles keyed by stable pane IDs.
- * Splitting or closing a pane updates CSS rects without remounting React editor trees.
- */
-export function computePaneGeometry(
-  root: SplitPaneNode,
-  available: { width: number; height: number }
-): { panes: PositionedPane[]; dividers: PositionedDivider[] } {
-  const minSizes = new Map<SplitPaneNode, { width: number; height: number }>();
-
-  function measure(node: SplitPaneNode): { width: number; height: number } {
-    let size = { width: 280, height: 190 };
-    if (isFork(node)) {
-      const a = measure(node.first);
-      const b = measure(node.second);
-      size =
-        node.axis === 'right'
-          ? { width: a.width + GUTTER_PX + b.width, height: Math.max(a.height, b.height) }
-          : { width: Math.max(a.width, b.width), height: a.height + GUTTER_PX + b.height };
-    }
-    minSizes.set(node, size);
-    return size;
-  }
-
-  measure(root);
-
-  const panes: PositionedPane[] = [];
-  const dividers: PositionedDivider[] = [];
-
-  function place(node: SplitPaneNode, rect: PaneRect, path: string): void {
-    if (!isFork(node)) {
-      panes.push({ pane: node, rect });
-      return;
-    }
-    const isHorizontal = node.axis === 'right';
-    const dim = isHorizontal ? 'width' : 'height';
-    const startKey = isHorizontal ? 'left' : 'top';
-    const space = Math.max(100, rect[dim] - GUTTER_PX);
-    const minFirst = Math.min(minSizes.get(node.first)?.[dim] ?? 240, space * 0.45);
-    const minSecond = Math.min(minSizes.get(node.second)?.[dim] ?? 240, space * 0.45);
-    const maxFirst = Math.max(minFirst, space - minSecond);
-    const firstSize = Math.max(minFirst, Math.min(maxFirst, Math.round(space * node.ratio)));
-    const secondSize = Math.max(80, space - firstSize);
-    const edge = rect[startKey] + firstSize;
-
-    dividers.push({
-      path,
-      axis: node.axis,
-      rect: isHorizontal
-        ? { left: edge, top: rect.top, width: GUTTER_PX, height: rect.height }
-        : { left: rect.left, top: edge, width: rect.width, height: GUTTER_PX },
-      startCoord: rect[startKey],
-      space,
-      minSize: minFirst,
-      maxSize: maxFirst,
-    });
-
-    const firstRect: PaneRect = isHorizontal
-      ? { left: rect.left, top: rect.top, width: firstSize, height: rect.height }
-      : { left: rect.left, top: rect.top, width: rect.width, height: firstSize };
-
-    const secondRect: PaneRect = isHorizontal
-      ? { left: edge + GUTTER_PX, top: rect.top, width: secondSize, height: rect.height }
-      : { left: rect.left, top: edge + GUTTER_PX, width: rect.width, height: secondSize };
-
-    place(node.first, firstRect, `${path}0`);
-    place(node.second, secondRect, `${path}1`);
-  }
-
-  place(root, { left: 0, top: 0, width: Math.max(320, available.width), height: Math.max(240, available.height) }, '');
-  return { panes, dividers };
 }

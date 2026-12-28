@@ -30,8 +30,17 @@ import { setGlobalAudioMuted } from './utils/globalAudioBus';
 import { hasActiveLocalUndo, isEditableTarget } from './hooks/useStudioHistory';
 import { HelpModal, AskAiPopover } from './components/HelpAndAskModals';
 import { MediaLightbox } from './components/MediaLightbox';
-import { ResizeHandle } from './components/ResizeHandle';
+import { ResizeHandle, usePersistedPanelWidth } from './components/ResizeHandle';
 import { ModuleTour } from './components/ModuleTour';
+import { ProjectRulesModal, RuleConflictDialog } from './components/ProjectRulesModal';
+import {
+  detectRuleConflicts,
+  loadProjectRules,
+  saveProjectRules,
+  type ProjectRule,
+  type RuleConflictMatch,
+} from './utils/projectRules';
+import { addWorkspaceLink, type StudioLinkEndpoint } from './utils/workspaceLinks';
 import {
   getPendingGlbCount,
   subscribeGlbQueue,
@@ -173,13 +182,44 @@ export default function App() {
   const [smoothPlay, setSmoothPlay] = useState<boolean>(false);
 
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [searchMode, setSearchMode] = useState<'everything' | 'actions'>('everything');
   const [helpOpen, setHelpOpen] = useState<boolean>(initial.openGuide);
   const [askAiOpen, setAskAiOpen] = useState<boolean>(false);
   const [dailiesOpen, setDailiesOpen] = useState<boolean>(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerOpen, setBibleDrawerOpen] = useState<boolean>(false);
-  const [bibleDrawerWidth, setBibleDrawerWidth] = useState<number>(500);
+  const [bibleDrawerWidth, setBibleDrawerWidth] = usePersistedPanelWidth(
+    `studio:bible-drawer:${activeGame}`,
+    500,
+    380,
+    760
+  );
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [readingScale, setReadingScale] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('studio:readingScale'));
+      if ([0.94, 1, 1.12, 1.24].includes(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return 1;
+  });
+  const [rulesByGame, setRulesByGame] = useState<Record<GameId, ProjectRule[]>>(() => ({
+    'last-lantern': loadProjectRules('last-lantern'),
+    'space-hoops': loadProjectRules('space-hoops'),
+  }));
+  const [pendingRuleConflict, setPendingRuleConflict] = useState<{
+    conflict: RuleConflictMatch;
+    entry: {
+      targetId?: string;
+      targetName: string;
+      tab: StudioTab;
+      note: string;
+      attachments?: AttachedMedia[];
+      action?: ReviewQueueAction;
+    };
+  } | null>(null);
   const [liveStatus, setLiveStatus] = useState<StudioLiveStatus>('demo');
   const [assistantName, setAssistantName] = useState<string>('AI');
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
@@ -414,7 +454,42 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Global shortcuts: Ctrl+K, Ctrl+Z, ?, Alt+1..8, Q, B and LIFO Escape
+  // Sync Reading Size CSS variable (affects Game Bible & Canvas prose, never Game UI preview)
+  useEffect(() => {
+    document.documentElement.style.setProperty('--studio-read-scale', String(readingScale));
+    try {
+      window.localStorage.setItem('studio:readingScale', String(readingScale));
+    } catch {
+      // ignore
+    }
+  }, [readingScale]);
+
+  const readingSizeLabel =
+    readingScale === 0.94
+      ? 'Compact (94%)'
+      : readingScale === 1.12
+        ? 'Comfortable (112%)'
+        : readingScale === 1.24
+          ? 'Large (124%)'
+          : 'Default (100%)';
+
+  const handleCycleReadingSize = useCallback(() => {
+    const steps = [1, 1.12, 1.24, 0.94];
+    setReadingScale((cur) => steps[(steps.indexOf(cur) + 1) % steps.length]);
+  }, []);
+
+  const activeGameRules = rulesByGame[activeGame] ?? [];
+  const activeRulesCount = activeGameRules.filter((r) => r.active).length;
+
+  const handleChangeProjectRules = useCallback(
+    (next: ProjectRule[]) => {
+      setRulesByGame((prev) => ({ ...prev, [activeGame]: next }));
+      saveProjectRules(activeGame, next);
+    },
+    [activeGame]
+  );
+
+  // Global shortcuts: Ctrl+K, Ctrl+Shift+P, Ctrl+Z, ?, Alt+1..8, Q, B and LIFO Escape
   useEffect(() => {
     const TAB_ORDER: StudioTab[] = [
       'kanban',
@@ -431,8 +506,17 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey;
       const lower = e.key.toLowerCase();
 
-      if (mod && lower === 'k') {
+      if (mod && e.shiftKey && lower === 'p') {
         e.preventDefault();
+        setSearchMode('actions');
+        setSearchOpen(true);
+        return;
+      }
+
+      if (mod && lower === 'k') {
+        if (isEditable) return;
+        e.preventDefault();
+        setSearchMode('everything');
         setSearchOpen((v) => !v);
         return;
       }
@@ -462,7 +546,11 @@ export default function App() {
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
         // Strict LIFO: close only the topmost open layer
-        if (shortcutsOpen) {
+        if (pendingRuleConflict) {
+          setPendingRuleConflict(null);
+        } else if (rulesModalOpen) {
+          setRulesModalOpen(false);
+        } else if (shortcutsOpen) {
           setShortcutsOpen(false);
         } else if (dailiesOpen) {
           setDailiesOpen(false);
@@ -516,6 +604,8 @@ export default function App() {
     handleRunUndo,
     helpOpen,
     shortcutsOpen,
+    rulesModalOpen,
+    pendingRuleConflict,
     dailiesOpen,
     searchOpen,
     askAiOpen,
@@ -618,7 +708,7 @@ export default function App() {
     []
   );
 
-  const handleAddToReviewQueue = useCallback(
+  const commitToReviewQueue = useCallback(
     (entry: {
       targetId?: string;
       targetName: string;
@@ -662,6 +752,49 @@ export default function App() {
       });
     },
     [activeGame, triggerUndoToast]
+  );
+
+  const handleAddToReviewQueue = useCallback(
+    (entry: {
+      targetId?: string;
+      targetName: string;
+      tab: StudioTab;
+      note: string;
+      attachments?: AttachedMedia[];
+      action?: ReviewQueueAction;
+    }) => {
+      const conflicts = detectRuleConflicts(entry.note, rulesByGame[activeGame] ?? []);
+      if (conflicts.length > 0) {
+        setPendingRuleConflict({ conflict: conflicts[0], entry });
+        return;
+      }
+      commitToReviewQueue(entry);
+    },
+    [activeGame, rulesByGame, commitToReviewQueue]
+  );
+
+  const handleDropWorkspaceLink = useCallback(
+    (source: StudioLinkEndpoint, targetTab: StudioTab) => {
+      const targetEndpoint: StudioLinkEndpoint =
+        targetTab === 'bible'
+          ? {
+              tab: 'bible',
+              id: activeGame === 'space-hoops' ? 'sh-overview' : 'll-overview',
+              label: `${activeProject.name} · Game Bible`,
+            }
+          : targetTab === 'systems'
+            ? { tab: 'systems', id: 'story-flow', label: 'Story & Rules Flow' }
+            : { tab: 'canvas', id: 'n-human-1', label: 'Ideas Canvas' };
+      addWorkspaceLink(activeGame, source, targetEndpoint);
+      triggerInfoToast(`Linked "${source.label}" ↔ ${targetEndpoint.label}`);
+      if (targetTab === 'bible') {
+        setBibleDrawerOpen(false);
+        setActiveTab('bible');
+      } else {
+        setActiveTab(targetTab);
+      }
+    },
+    [activeGame, activeProject.name, triggerInfoToast]
   );
 
   const handleAddBatchToReviewQueue = useCallback(
@@ -1062,7 +1195,11 @@ export default function App() {
           setActiveTab(tab);
           setHighlightId(null);
         }}
-        onOpenSearch={() => setSearchOpen(true)}
+        onOpenSearch={() => {
+          setSearchMode('everything');
+          setSearchOpen(true);
+        }}
+        onDropWorkspaceLink={handleDropWorkspaceLink}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         masterMuted={masterMuted}
@@ -1245,6 +1382,8 @@ export default function App() {
               setActiveTab('systems');
               setHighlightId(nodeId);
             }}
+            onOpenProjectRules={() => setRulesModalOpen(true)}
+            activeRulesCount={activeRulesCount}
           />
         )}
 
@@ -1462,15 +1601,21 @@ export default function App() {
         />
       </main>
 
-      {/* Global Ctrl+K Quick-Jump Palette */}
+      {/* Global Ctrl+K / Ctrl+Shift+P Command Palette */}
       <CommandPalette
+        key={`cmd-${searchOpen ? searchMode : 'closed'}`}
         open={searchOpen}
+        initialMode={searchMode}
         onClose={() => setSearchOpen(false)}
         dataset={dataset}
         activeGame={activeGame}
         darkMode={darkMode}
         assistantName={assistantName}
         onOpenDailies={() => setDailiesOpen(true)}
+        onOpenProjectRules={() => setRulesModalOpen(true)}
+        activeRulesCount={activeRulesCount}
+        readingSizeLabel={readingSizeLabel}
+        onCycleReadingSize={handleCycleReadingSize}
         onResetLayout={handleResetLayout}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         onToggleQueue={() => setQueueDrawerOpen((v) => !v)}
@@ -1490,6 +1635,38 @@ export default function App() {
           setActiveTab(tab);
           setHighlightId(selectId ?? null);
         }}
+      />
+
+      {/* Confirmed Project Rules Manager */}
+      <ProjectRulesModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        gameName={activeProject.name}
+        rules={activeGameRules}
+        onChangeRules={handleChangeProjectRules}
+        darkMode={darkMode}
+      />
+
+      {/* Confirmed Project Rule Conflict Guard */}
+      <RuleConflictDialog
+        conflict={pendingRuleConflict?.conflict ?? null}
+        darkMode={darkMode}
+        onFollowRule={(correctedText) => {
+          if (!pendingRuleConflict) return;
+          const { entry } = pendingRuleConflict;
+          setPendingRuleConflict(null);
+          commitToReviewQueue({ ...entry, note: correctedText });
+        }}
+        onAllowOnce={() => {
+          if (!pendingRuleConflict) return;
+          const { conflict, entry } = pendingRuleConflict;
+          setPendingRuleConflict(null);
+          commitToReviewQueue({
+            ...entry,
+            note: `${entry.note} [One-time exception to "${conflict.rule.title} = ${conflict.rule.value}"]`,
+          });
+        }}
+        onCancel={() => setPendingRuleConflict(null)}
       />
 
       {/* Cross-Tab Dailies Review Reel */}

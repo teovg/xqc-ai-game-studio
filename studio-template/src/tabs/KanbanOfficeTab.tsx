@@ -912,6 +912,10 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
     Record<string, ProofPassNumber>
   >({});
   const [waitingOnByTaskId, setWaitingOnByTaskId] = useState<Record<string, string>>({});
+  const [checklistsByTaskId, setChecklistsByTaskId] = useState<
+    Record<string, { id: string; text: string; done: boolean }[]>
+  >({});
+  const [newStepDraft, setNewStepDraft] = useState<string>('');
   const [stepsLogOpen, setStepsLogOpen] = useState<boolean>(true);
   const [snoozeToast, setSnoozeToast] = useState<string | null>(null);
   const [lockedPassByTaskId, setLockedPassByTaskId] = useState<
@@ -3471,6 +3475,127 @@ export const KanbanOfficeTab: React.FC<KanbanOfficeTabProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Interactive Step Checklist (- [ ]) + Resume Next Step in AI Queue */}
+            {(() => {
+              const steps = checklistsByTaskId[selectedTask.id] ?? [
+                { id: `${selectedTask.id}-s1`, text: 'Verify visual silhouette & scale in scene', done: selectedTask.column === 'done' || selectedTask.column === 'review' },
+                { id: `${selectedTask.id}-s2`, text: 'Run quick playtest feel & hitbox check', done: selectedTask.column === 'done' },
+                { id: `${selectedTask.id}-s3`, text: 'Capture before/after proof frame', done: selectedTask.column === 'done' },
+              ];
+              const doneCount = steps.filter((s) => s.done).length;
+              const nextUnchecked = steps.find((s) => !s.done);
+              const updateSteps = (next: { id: string; text: string; done: boolean }[]) =>
+                setChecklistsByTaskId((prev) => ({ ...prev, [selectedTask.id]: next }));
+              return (
+                <div
+                  className={`rounded-xl border p-3 space-y-2 ${
+                    darkMode ? 'bg-slate-800/50 border-slate-700' : 'bg-white border-[#e5e7eb]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <CheckSquare className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                      <span className={`text-[12px] font-semibold ${darkMode ? 'text-slate-100' : 'text-[#111827]'}`}>
+                        Step checklist
+                      </span>
+                      <span className={`text-[11px] tabular-nums ${mutedTextCls}`}>
+                        {doneCount}/{steps.length}
+                      </span>
+                    </div>
+                    {nextUnchecked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAddToReviewQueue({
+                            targetId: selectedTask.id,
+                            targetName: stripAudioJargon(selectedTask.title),
+                            tab: 'kanban',
+                            note: `Resume task "${stripAudioJargon(selectedTask.title)}" — next unchecked step: ${nextUnchecked.text}`,
+                            attachments: [],
+                            action: 'request-change',
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                          darkMode
+                            ? 'bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/35'
+                            : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                        }`}
+                      >
+                        <ArrowRight className="w-3 h-3" />
+                        <span>Resume next step</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    {steps.map((step) => (
+                      <div key={step.id} className="group/step flex items-center gap-2 text-[12px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSteps(
+                              steps.map((s) => (s.id === step.id ? { ...s, done: !s.done } : s))
+                            )
+                          }
+                          aria-label={step.done ? `Mark "${step.text}" incomplete` : `Mark "${step.text}" done`}
+                          className="shrink-0 cursor-pointer text-indigo-400 hover:text-indigo-300"
+                        >
+                          {step.done ? <CheckSquare className="w-3.5 h-3.5 text-emerald-500" /> : <Square className="w-3.5 h-3.5" />}
+                        </button>
+                        <span
+                          className={`flex-1 min-w-0 leading-snug ${
+                            step.done
+                              ? `line-through ${mutedTextCls}`
+                              : darkMode
+                                ? 'text-slate-200'
+                                : 'text-[#1f2937]'
+                          }`}
+                        >
+                          {step.text}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Remove step ${step.text}`}
+                          onClick={() => updateSteps(steps.filter((s) => s.id !== step.id))}
+                          className="opacity-0 group-hover/step:opacity-100 p-0.5 text-slate-400 hover:text-red-400 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = newStepDraft.trim().replace(/^-\s*\[\s*\]\s*/, '');
+                      if (!clean) return;
+                      updateSteps([...steps, { id: `step-${Date.now().toString(36)}`, text: clean, done: false }]);
+                      setNewStepDraft('');
+                    }}
+                    className="flex items-center gap-1.5 pt-1"
+                  >
+                    <input
+                      type="text"
+                      value={newStepDraft}
+                      onChange={(e) => setNewStepDraft(e.target.value)}
+                      placeholder="- [ ] Add step..."
+                      className={`flex-1 h-7 px-2 rounded-md border text-[11.5px] outline-none ${
+                        darkMode
+                          ? 'bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500'
+                          : 'bg-[#f8f9fb] border-[#e5e7eb] text-[#111827] placeholder:text-slate-400'
+                      }`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newStepDraft.trim()}
+                      className={`h-7 px-2 rounded-md border text-[11px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
+                    >
+                      Add
+                    </button>
+                  </form>
+                </div>
+              );
+            })()}
 
             {/* Before & After Proof */}
             {selectedTask.proof && (

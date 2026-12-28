@@ -133,6 +133,20 @@ export const StudioContextMenu: React.FC<StudioContextMenuProps> = ({
         e.preventDefault();
         e.stopPropagation();
         step(-1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        const first = items.findIndex((it) => !it.disabled);
+        if (first >= 0) setActiveIdx(first);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        e.stopPropagation();
+        for (let i = items.length - 1; i >= 0; i--) {
+          if (!items[i].disabled) {
+            setActiveIdx(i);
+            break;
+          }
+        }
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         e.stopPropagation();

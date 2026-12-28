@@ -16,6 +16,52 @@ export function usePanelWidth() {
   return [ref, width] as const;
 }
 
+/**
+ * Remembers a side-panel's preferred width per project in localStorage.
+ * Automatically clamps to available window width while preserving the user's preferred width when the window widens again.
+ */
+export function usePersistedPanelWidth(
+  storageKey: string,
+  defaultWidth: number,
+  minWidth: number,
+  maxWidth: number
+) {
+  const readStored = (key: string): number => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      const parsed = raw ? Number(raw) : NaN;
+      if (Number.isFinite(parsed) && parsed >= minWidth && parsed <= maxWidth) {
+        return Math.round(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaultWidth;
+  };
+
+  const [preferredWidth, setPreferredWidth] = useState<number>(() => readStored(storageKey));
+
+  useEffect(() => {
+    setPreferredWidth(readStored(storageKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  const setWidth = (next: number | ((prev: number) => number)) => {
+    setPreferredWidth((prev) => {
+      const rawNext = typeof next === 'function' ? next(prev) : next;
+      const clamped = Math.max(minWidth, Math.min(maxWidth, Math.round(rawNext)));
+      try {
+        window.localStorage.setItem(storageKey, String(clamped));
+      } catch {
+        // ignore storage errors
+      }
+      return clamped;
+    });
+  };
+
+  return [preferredWidth, setWidth] as const;
+}
+
 interface HorizontalResizeHandleProps {
   orientation?: 'horizontal';
   /** 'right' means dragging right increases width (for left sidebars); 'left' means dragging left increases width (for right panels/drawers). */
@@ -97,7 +143,17 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
-      const step = scalePxToValue ? 3 : 16;
+      if (e.key === 'Home') {
+        e.preventDefault();
+        onResize(minHeight);
+        return;
+      }
+      if (e.key === 'End') {
+        e.preventDefault();
+        onResize(maxHeight);
+        return;
+      }
+      const step = e.shiftKey ? (scalePxToValue ? 0.5 : 1) : scalePxToValue ? 3 : 16;
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
         const dir = e.key === 'ArrowDown' ? 1 : -1;
@@ -196,10 +252,21 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = (props) => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Home') {
+      e.preventDefault();
+      onResize(minWidth);
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      onResize(maxWidth);
+      return;
+    }
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       const dir = e.key === 'ArrowRight' ? 1 : -1;
-      const delta = (side === 'right' ? dir : -dir) * 16;
+      const step = e.shiftKey ? 1 : 16;
+      const delta = (side === 'right' ? dir : -dir) * step;
       const next = Math.max(minWidth, Math.min(maxWidth, Math.round(width + delta)));
       onResize(next);
     }

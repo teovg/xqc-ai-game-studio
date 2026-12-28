@@ -25,6 +25,11 @@ import {
   Keyboard,
 } from 'lucide-react';
 import type { GameId, GameProjectMeta } from '../types/studio';
+import {
+  hasStudioLinkDrag,
+  readStudioLinkDrag,
+  type StudioLinkEndpoint,
+} from '../utils/workspaceLinks';
 
 export type StudioTab =
   | 'canvas'
@@ -74,6 +79,7 @@ interface TopBarProps {
     tab: StudioTab;
     previewUrl?: string;
   }) => void;
+  onDropWorkspaceLink?: (source: StudioLinkEndpoint, targetTab: StudioTab) => void;
   updateAvailable?: boolean;
   onReloadStudio?: () => void;
 }
@@ -117,11 +123,24 @@ export const TopBar: React.FC<TopBarProps> = ({
   dailiesCount = 0,
   onOpenDailies,
   onDropItemToQueue,
+  onDropWorkspaceLink,
   updateAvailable = false,
   onReloadStudio,
 }) => {
   const aiName = assistantName?.trim() ? assistantName.trim() : 'AI';
   const [queueDragOver, setQueueDragOver] = useState(false);
+  const [linkDropTab, setLinkDropTab] = useState<StudioTab | null>(null);
+  const activeTabBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Keep the active workspace tab scrolled into view when the window resizes
+  useEffect(() => {
+    const keepVisible = () => {
+      activeTabBtnRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    };
+    keepVisible();
+    window.addEventListener('resize', keepVisible);
+    return () => window.removeEventListener('resize', keepVisible);
+  }, [activeTab]);
   const [gameRunning, setGameRunning] = useState(false);
   const [playMenuOpen, setPlayMenuOpen] = useState(false);
   const [playMenuPos, setPlayMenuPos] = useState<{ top: number; right: number } | null>(null);
@@ -342,19 +361,56 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Center: 8 Crisp Scannable Primary Tabs */}
       <nav
-        className={`flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 ${railBg}`}
+        className={`flex items-center gap-0.5 p-0.5 rounded-lg border shrink overflow-x-auto max-w-[60vw] ${railBg}`}
         aria-label="Primary workspace views"
       >
         {tabs.map((tab) => {
           const isBibleDocked = tab.id === 'bible' && bibleDrawerOpen && activeTab !== 'bible';
           const isActive =
             activeTab === tab.id || (tab.id === 'gallery' && activeTab === '3d-inspect');
+          const supportsLinkDrop =
+            onDropWorkspaceLink &&
+            (tab.id === 'bible' || tab.id === 'canvas' || tab.id === 'systems');
+          const isLinkHover = linkDropTab === tab.id;
           return (
             <button
               key={tab.id}
+              ref={isActive ? activeTabBtnRef : undefined}
               type="button"
-              title={tab.tooltip}
+              title={
+                supportsLinkDrop
+                  ? `${tab.tooltip} · Drop a dragged link handle here to link`
+                  : tab.tooltip
+              }
               aria-pressed={isActive || isBibleDocked}
+              onDragOver={
+                supportsLinkDrop
+                  ? (e) => {
+                      if (!hasStudioLinkDrag(e)) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'link';
+                      if (linkDropTab !== tab.id) setLinkDropTab(tab.id);
+                    }
+                  : undefined
+              }
+              onDragLeave={
+                supportsLinkDrop
+                  ? () => {
+                      if (linkDropTab === tab.id) setLinkDropTab(null);
+                    }
+                  : undefined
+              }
+              onDrop={
+                supportsLinkDrop
+                  ? (e) => {
+                      const src = readStudioLinkDrag(e);
+                      setLinkDropTab(null);
+                      if (!src || src.tab === tab.id) return;
+                      e.preventDefault();
+                      onDropWorkspaceLink(src, tab.id);
+                    }
+                  : undefined
+              }
               onClick={() => {
                 if (tab.id === 'bible' && activeTab !== 'bible' && onToggleBibleDrawer) {
                   onToggleBibleDrawer();
@@ -363,7 +419,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }
               }}
               className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                isActive
+                isLinkHover
+                  ? 'bg-indigo-500 text-white ring-2 ring-indigo-300 font-semibold'
+                  : isActive
                   ? darkMode
                     ? 'bg-slate-700 text-white shadow-2xs font-medium'
                     : 'bg-white text-[#111827] shadow-2xs ring-1 ring-[#e5e7eb] font-medium'

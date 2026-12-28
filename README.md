@@ -60,7 +60,7 @@ Instead of writing giant prompts or guessing what to ask next, the 8-file playbo
 
 ## Inside `OPEN_STUDIO` — Visual Tour
 
-One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`), **`Ctrl+K` Quick-Jump**, **`Dailies` Cross-Tab Review Reel**, **PureRef Floating Reference Pin**, **Global Mini-Audio Bar**, **`Human-only` Privacy Toggle**, **Real `.gamestudio/game-bible/*.md` Sync + Conflict Resolver**, **Linked Design Values & Engine Drift Check (`studio-values-1`)**, universal right-click menus, and multi-step Undo/Redo.
+One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`), **`Ctrl+K` Everything / `Ctrl+Shift+P` Actions + Reading Size**, **`Dailies` Cross-Tab Review Reel**, **PureRef Floating Reference Pin**, **Global Mini-Audio Bar**, **Confirmed Project Rules & Conflict Guard** (`Follow rule` / `Allow once`), **Cross-Workspace Drag-to-Link** (`Canvas ↔ Bible ↔ Story`), **Resizable Side Panels with per-project memory**, **`Human-only` Privacy Toggle**, **Real `.gamestudio/game-bible/*.md` Sync + `F2` Rename + Conflict Resolver**, **Linked Design Values & Engine Drift Check (`studio-values-1`)**, universal right-click menus, and multi-step Undo/Redo.
 
 <p align="center">
   <img src="docs/studio-ideas-canvas.png" alt="Live Multi-Board Ideas Canvas with pink prompt notes, inline Ask AI, Risk cards, nested sub-boards, and Sketch a Level" width="100%" /><br/>
@@ -69,7 +69,7 @@ One lightweight local workspace (**Light + warm Charcoal Dark Mode** `#161616`),
 
 <p align="center">
   <img src="docs/studio-game-bible.png" alt="Visual Obsidian-style Multi-Doc Game Bible Vault with Document Tree, Split Right/Down panes, Concept Map, Markdown Sync, and Linked Values" width="100%" /><br/>
-  <sub><strong>Visual Game Bible Vault, Splits &amp; Value Links</strong> — Hierarchical Doc Tree, <strong>Split Right / Split Down</strong> (Preview or <code>&lt;/&gt; MD</code>), <strong>Doc | Map | Index</strong>, <strong><code>Human-only</code></strong> privacy lock, live <strong><code>Sync .md</code></strong> conflict review, and <strong>Linked Values &amp; Drift Check</strong> (<code>A - B</code> formulas exported to Three.js / Godot / Unity / Unreal).</sub>
+  <sub><strong>Visual Game Bible Vault, IDE Tabs &amp; Value Links</strong> — Hierarchical Doc Tree, <strong>Document Tabs + 4-Way Drag-to-Split</strong> (<code>Preview</code> or <code>&lt;/&gt; MD</code>), <strong><code>F2</code> <code>.md</code> Rename</strong>, <strong>Confirmed Project Rules Guard</strong>, <strong><code>Human-only</code></strong> lock, live <strong><code>Sync .md</code></strong> conflict review, and <strong>Linked Values &amp; Drift Check</strong> (<code>A - B</code> formulas exported to Three.js / Godot / Unity / Unreal).</sub>
 </p>
 
 <p align="center">

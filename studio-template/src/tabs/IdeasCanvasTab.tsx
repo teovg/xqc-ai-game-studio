@@ -62,6 +62,7 @@ import {
 } from 'lucide-react';
 import { extractImagePalette, downloadJsonFile } from '../utils/colorPalette';
 import { pinFloatingReference } from '../components/FloatingRefPin';
+import { startStudioLinkDrag, useWorkspaceLinks } from '../utils/workspaceLinks';
 import type {
   CanvasEdgeData,
   CanvasNodeData,
@@ -1646,6 +1647,7 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
 
   const contextMenu = useContextMenu<CanvasContextTarget>();
 
+  const { links: workspaceLinks } = useWorkspaceLinks(activeProject.id);
   const [activeTool, setActiveTool] = useState<CanvasTool>('select');
   const isDrawingToolActive = DRAW_TOOLS.has(activeTool);
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
@@ -7280,6 +7282,61 @@ export const IdeasCanvasTab: React.FC<IdeasCanvasTabProps> = ({
                     </span>
                   )}
                 </div>
+
+                {/* Cross-Workspace Drag-to-Link Handle & Existing Linked Bible Badges */}
+                {(() => {
+                  const cardLinks = workspaceLinks.filter(
+                    (l) => (l.from.tab === 'canvas' && l.from.id === node.id) || (l.to.tab === 'canvas' && l.to.id === node.id)
+                  );
+                  const alwaysShow = Boolean(node.selectedByBoss || isSelected || cardLinks.length > 0);
+                  return (
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`mt-1.5 flex flex-wrap items-center gap-1 transition-opacity ${
+                        alwaysShow ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                      }`}
+                    >
+                      <span
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          startStudioLinkDrag(e, {
+                            tab: 'canvas',
+                            id: node.id,
+                            label: node.title || node.caption || 'Canvas Card',
+                            previewUrl: node.image,
+                          });
+                        }}
+                        title="Drag onto the Game Bible or Story & Rules tab in the TopBar to link this card"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10.5px] font-medium cursor-grab active:cursor-grabbing select-none ${
+                          darkMode
+                            ? 'bg-indigo-950/60 border-indigo-500/40 text-indigo-200 hover:bg-indigo-900/70'
+                            : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+                        }`}
+                      >
+                        <Link2 className="w-2.5 h-2.5 shrink-0" />
+                        <span>Drag to Link</span>
+                      </span>
+                      {cardLinks.map((l) => {
+                        const peer = l.from.tab === 'canvas' && l.from.id === node.id ? l.to : l.from;
+                        return (
+                          <span
+                            key={l.id}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${
+                              darkMode
+                                ? 'bg-slate-800 border-slate-600 text-slate-200'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <BookOpen className="w-2.5 h-2.5 text-rose-400 shrink-0" />
+                            <span className="max-w-[110px] truncate">{peer.label}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* Winner Actions on Picked Cards: Promote Winner → Game Bible & Send to Story */}
                 {node.selectedByBoss && (

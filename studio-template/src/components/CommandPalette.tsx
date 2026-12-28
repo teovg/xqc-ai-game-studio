@@ -21,6 +21,8 @@ import {
   Clock,
   Clapperboard,
   RotateCcw,
+  ShieldCheck,
+  Type,
 } from 'lucide-react';
 import type { GameId } from '../types/studio';
 import type { NormalizedStudioDataset } from '../utils/studioAdapters';
@@ -28,6 +30,7 @@ import type { StudioTab } from './TopBar';
 
 interface CommandPaletteProps {
   open: boolean;
+  initialMode?: 'everything' | 'actions';
   onClose: () => void;
   dataset: NormalizedStudioDataset;
   activeGame?: GameId;
@@ -40,6 +43,10 @@ interface CommandPaletteProps {
   onOpenShortcuts?: () => void;
   onOpenDailies?: () => void;
   onResetLayout?: () => void;
+  onOpenProjectRules?: () => void;
+  activeRulesCount?: number;
+  readingSizeLabel?: string;
+  onCycleReadingSize?: () => void;
   assistantName?: string;
   storyNodes?: { id: string; label: string; gameId: GameId }[];
   uiScreens?: { id: string; label: string; gameId: GameId }[];
@@ -114,6 +121,7 @@ interface PaletteItem {
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
+  initialMode = 'everything',
   onClose,
   dataset,
   activeGame = 'last-lantern',
@@ -126,12 +134,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenShortcuts,
   onOpenDailies,
   onResetLayout,
+  onOpenProjectRules,
+  activeRulesCount = 0,
+  readingSizeLabel = 'Default (100%)',
+  onCycleReadingSize,
   assistantName,
   storyNodes,
   uiScreens,
   onNavigate,
 }) => {
   const [query, setQuery] = useState('');
+  const [paletteMode, setPaletteMode] = useState<'everything' | 'actions'>(initialMode);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showAllGames, setShowAllGames] = useState(false);
   const [recentIds, setRecentIds] = useState<string[]>(() => readRecentIds());
@@ -142,9 +155,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       setQuery('');
       setSelectedIndex(0);
     } else {
+      setPaletteMode(initialMode);
       setRecentIds(readRecentIds());
     }
-  }, [open]);
+  }, [open, initialMode]);
 
   const gameName = (id: GameId): string =>
     dataset.projects.find((p) => p.id === id)?.name ??
@@ -211,6 +225,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         keywords: 'keyboard shortcuts keys hotkeys help open',
         group: 'Actions',
         action: () => onOpenShortcuts?.(),
+      },
+      {
+        id: 'act-project-rules',
+        label: `Confirmed Project Rules (${activeRulesCount})`,
+        sublabel: 'Lock measurements & art decisions — pauses conflicting AI requests',
+        keywords: 'rules confirmed conflict guard art standard constraints #core',
+        group: 'Actions',
+        action: () => onOpenProjectRules?.(),
+      },
+      {
+        id: 'act-reading-size',
+        label: `Reading Size · ${readingSizeLabel}`,
+        sublabel: 'Cycle prose size in Game Bible & Canvas (keeps Game UI unchanged)',
+        keywords: 'reading size font zoom text scale accessibility bigger smaller',
+        group: 'Actions',
+        action: () => onCycleReadingSize?.(),
       },
       {
         id: 'act-reset-layout',
@@ -342,14 +372,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenShortcuts,
     onOpenDailies,
     onResetLayout,
+    onOpenProjectRules,
+    activeRulesCount,
+    readingSizeLabel,
+    onCycleReadingSize,
     assistantName,
   ]);
 
   const filtered = useMemo(() => {
     const rawQ = query.trim().toLowerCase();
-    // Raycast-style: a leading ">" shows only studio actions.
-    const actionMode = rawQ.startsWith('>');
-    const q = actionMode ? rawQ.slice(1).trim() : rawQ;
+    // Raycast/VS Code style: Actions tab or leading ">" shows only studio actions.
+    const actionMode = paletteMode === 'actions' || rawQ.startsWith('>');
+    const strippedQ = rawQ.startsWith('>') ? rawQ.slice(1).trim() : rawQ;
+    const q = strippedQ.startsWith('#') ? strippedQ.slice(1).trim() : strippedQ;
     const gameScoped = items.filter(
       (i) => showAllGames || !i.game || i.game === activeGame
     );
@@ -391,11 +426,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           (i.keywords && i.keywords.toLowerCase().includes(q))
       )
       .slice(0, 24);
-  }, [items, query, activeGame, showAllGames, recentIds]);
+  }, [items, query, paletteMode, activeGame, showAllGames, recentIds]);
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query, showAllGames]);
+  }, [query, paletteMode, showAllGames]);
 
   const executeItem = (item: PaletteItem) => {
     const baseId = item.iconId ?? item.id;
@@ -450,6 +485,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const iid = item.iconId ?? item.id;
     if (grp === 'Actions') {
       if (iid === 'act-dailies') return <Clapperboard className="w-3.5 h-3.5 text-rose-500" />;
+      if (iid === 'act-project-rules') return <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />;
+      if (iid === 'act-reading-size') return <Type className="w-3.5 h-3.5 text-indigo-400" />;
       if (iid === 'act-reset-layout') return <RotateCcw className="w-3.5 h-3.5 text-amber-600" />;
       if (iid === 'act-theme') return darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />;
       if (iid === 'act-queue') return <ListChecks className="w-3.5 h-3.5 text-rose-500" />;
@@ -496,7 +533,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a tab — or type > for actions..."
+            placeholder={
+              paletteMode === 'actions'
+                ? 'Search Studio actions...'
+                : 'Search tabs, cards, #tags, rules — or type > for actions...'
+            }
             className={`w-full text-[13.5px] outline-none bg-transparent ${
               darkMode
                 ? 'text-slate-100 placeholder:text-slate-500'
@@ -528,7 +569,42 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </button>
         </div>
 
-        <div ref={listRef} className="max-h-[390px] overflow-y-auto p-2 space-y-1">
+        <div
+          className={`px-4 py-1.5 border-b flex items-center justify-between gap-2 text-[11.5px] ${
+            darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-100 bg-slate-50/70'
+          }`}
+        >
+          <div className="flex items-center gap-1" role="tablist" aria-label="Command palette scope">
+            {(['everything', 'actions'] as const).map((m) => {
+              const active = paletteMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPaletteMode(m)}
+                  className={`px-2.5 py-0.5 rounded-md font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? darkMode
+                        ? 'bg-slate-700 text-white'
+                        : 'bg-white text-slate-900 shadow-2xs ring-1 ring-slate-200'
+                      : darkMode
+                        ? 'text-slate-400 hover:text-slate-200'
+                        : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {m === 'everything' ? 'Everything' : 'Actions'}
+                </button>
+              );
+            })}
+          </div>
+          <span className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            Ctrl+K · Ctrl+Shift+P
+          </span>
+        </div>
+
+        <div ref={listRef} className="max-h-[370px] overflow-y-auto p-2 space-y-1">
           {filtered.length === 0 ? (
             <div className={`py-8 text-center text-[13px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               No matching tabs, actions, assets, sounds, or tasks.
@@ -603,8 +679,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               : 'border-slate-100 bg-slate-50 text-slate-500'
           }`}
         >
-          <span>Use ↑ / ↓ to select · Enter to jump · Type &gt; for actions · Esc to close</span>
-          <span>Ctrl+K</span>
+          <span>Use ↑ / ↓ to select · Enter to jump · #tag · &gt; for actions · Esc</span>
+          <span>Ctrl+Shift+P</span>
         </div>
       </div>
     </div>

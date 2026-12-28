@@ -230,6 +230,39 @@ export function studioLocalPlugin(options = {}) {
         }
       }
 
+      if (url === '/api/studio/markdown/rename' && req.method === 'POST') {
+        try {
+          ensureDirs();
+          const body = await readJsonBody(req);
+          const oldFile = safeFileName(body.oldFileName);
+          const newFile = safeFileName(body.newFileName);
+          if (oldFile === newFile) {
+            return sendJson(res, 200, { renamed: false, fileName: newFile });
+          }
+          const oldPath = join(bibleDir, oldFile);
+          const newPath = join(bibleDir, newFile);
+          if (existsSync(newPath)) {
+            return sendJson(res, 409, { error: `A file named ${newFile} already exists.` });
+          }
+          const state = readState();
+          if (existsSync(oldPath)) {
+            renameSync(oldPath, newPath);
+          } else if (typeof body.markdown === 'string') {
+            writeAtomic(newPath, body.markdown);
+          }
+          if (state.hashes[oldFile]) {
+            state.hashes[newFile] = state.hashes[oldFile];
+            delete state.hashes[oldFile];
+          }
+          state.updatedAt = new Date().toISOString();
+          writeAtomic(statePath, JSON.stringify(state, null, 2));
+          broadcast('patch', { kind: 'markdown-rename', oldFile, newFile });
+          return sendJson(res, 200, { renamed: true, oldFileName: oldFile, fileName: newFile, lastSyncAt: state.updatedAt });
+        } catch (err) {
+          return sendJson(res, 400, { error: err instanceof Error ? err.message : 'Rename failed' });
+        }
+      }
+
       if (url === '/api/studio/values' && req.method === 'GET') {
         ensureDirs();
         try {

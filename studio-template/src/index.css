@@ -6,6 +6,7 @@
     --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-hand: 'Caveat', 'Segoe Print', 'Bradley Hand', cursive;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --studio-read-scale: 1;
 
     --studio-bg: #f8fafc;
     --studio-surface: #ffffff;
@@ -204,4 +205,9 @@
 
 .studio-dark .studio-contrast-btn:hover {
   background-color: var(--surface-3);
+}
+
+/* Reading Size preference (scales prose in Game Bible & Canvas without touching Game UI preview) */
+.studio-reading-area {
+  zoom: var(--studio-read-scale, 1);
 }
