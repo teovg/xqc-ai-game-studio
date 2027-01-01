@@ -24,7 +24,7 @@
   <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
   <a href="#why-it-feels-different">Why it's different</a> &nbsp;·&nbsp;
   <a href="#studio-tour">Studio tour</a> &nbsp;·&nbsp;
-  <a href="#built-on-open-source">Open-source stack</a> &nbsp;·&nbsp;
+  <a href="#built-in-game-dev-brain">Game-dev brain</a> &nbsp;·&nbsp;
   <a href="#faq">FAQ</a>
 </p>
 
@@ -171,9 +171,19 @@ Type `OPEN_STUDIO` in chat anytime to launch your local workspace in **Light** o
 
 ---
 
-## Built on Open Source
+## Built-In Game-Dev Brain
 
-Under the hood, the playbook routes automatically through **60+ license-checked open-source tools and knowledge bases** — including **TexelAtlas**, **Physically Based**, **Blueprint Bin**, **vgpu.sh**, **Bob 3D**, **Sand3D**, **Physika**, **TsubuNova**, **Ajian-Motion**, **Kimodo**, **Humanoit**, **Google GNM**, **Spotify Pedalboard**, and **Valve Steam Audio** — blocking non-commercial traps before you ship.
+Instead of guessing physics, shaders, PBR values, or HUD layouts from scratch, the playbook tells your AI **which pro reference or library to use and when** — matched automatically to your game's genre and loaded into a lean per-game index so every upgrade actually looks and feels studio-made.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/knowledge-router-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/graphics/knowledge-router-light.svg" />
+    <img src="docs/graphics/knowledge-router-light.svg" alt="Genre-aware knowledge and tool router across Lighting, Physics, 3D, Game Design, UI, and Audio" width="100%" />
+  </picture>
+</p>
+
+Every tool is **license-audited** (blocking non-commercial traps before you ship) and **pulled just-in-time** so your game stays clean and fast. Expand the full 60+ tool matrix below to see every library, MCP, and knowledge base wired into the skill.
 
 ---
 
