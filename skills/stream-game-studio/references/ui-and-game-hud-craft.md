@@ -165,7 +165,7 @@ Inspect rendered screenshots (`@playwright/mcp` for Studio/Web; engine captures 
 Keep game UI distinct from Studio dashboard chrome:
 1. **Research-First & Target-Screenshot HUD Reverse-Engineering (Anti-AI-UI-Slop):**
    - Never let a coding model invent an in-game HUD from text alone (produces instantly recognizable AI UI slop).
-   - Study genre + locked Art Style games on `gameuidatabase.com` and `interfaceingame.com` (palette, diegetic vs. edge, type, icons, readability).
+   - Study genre + locked Art Style games on **`interfaceingame.com`** (`/screenshots/` — 16,662 captures filterable by 21 UI elements like *In game, Inventory, Skill tree, Map, Dialogue, Settings, Game over*; `/games/` — 407 full game flows; `/articles/` — 17 UI Lead interviews & case studies from Ninja Theory, Behaviour, Psyonix, Warhorse) and **`gameuidatabase.com`** *(industry-standard functional screen-type benchmark; blocks raw automated fetch with `403`, so inspect interactively in browser when benchmarking a specific screen)*.
    - Capture a real gameplay frame → paint **3–4 contrasting HUD concepts directly over that screenshot** (prefer **Nano Banana 3**, built-in image gen fallback) → let the streamer pick on **Canvas** or **Game UI** → **reverse-engineer the winner 1:1 into real, dynamic engine UI** (never a static image overlay) → verify **3 live states** (e.g., `ready` / `hit` / `recovered`, plus rotatable 3D item inspection in inventories where fitting).
    - Input glyphs: **PromptFont (SIL OFL)** / **Xelu (CC0)**.
    - Optional animation: **`GSAP`** (Web game HUDs only—not Part A Studio builders) or **`Rive`** *(Free adds watermark unless paid)*.

@@ -785,7 +785,7 @@ export const studioDataset: StudioSimulationDataset = {
       x: 356,
       y: 20,
       w: 324,
-      title: 'Codex · First Spread',
+      title: 'AI · First Spread',
       body: 'Here are 3 distinct world moods + cast lineup. Circle the lighting & towers you love, cross out what feels generic — I’ll lock your Storybook & paint Level 1 to match.',
     },
     {

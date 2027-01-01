@@ -46,7 +46,7 @@ interface InlineMediaPromptProps {
 }
 
 /**
- * T3 Code-style inline media token editor:
+ * Inline media token editor:
  * - Natural inline text flow (`display: block` + `inline` editable text spans + `inline-flex align-middle` media chips)
  *   so punctuation & commas stay attached cleanly without orphan line-breaks.
  * - Drop-at-Caret & Paste-at-Caret: dragging/dropping a file ANYWHERE inside the chat box (or pasting / browsing)

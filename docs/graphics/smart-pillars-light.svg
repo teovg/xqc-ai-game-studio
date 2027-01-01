@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 292" width="1120" height="292" role="img" aria-label="Self-discovering AI setup and Fun Audit engine">
+  <!-- Left Card: Self-Discovering Setup -->
+  <rect x="1" y="1" width="546" height="290" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="28" y="36" fill="#0284c7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="1.4">SELF-DISCOVERING SETUP</text>
+  <text x="28" y="64" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="20" font-weight="700">Knows your machine, models &amp; cloud</text>
+
+  <!-- Detected pills -->
+  <rect x="28" y="84" width="124" height="28" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="42" cy="98" r="3.5" fill="#10b981"/>
+  <text x="53" y="102" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="600">Cursor · Grok 5</text>
+
+  <rect x="160" y="84" width="106" height="28" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="174" cy="98" r="3.5" fill="#0284c7"/>
+  <text x="185" y="102" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="600">Cloud GPUs</text>
+
+  <rect x="274" y="84" width="104" height="28" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="288" cy="98" r="3.5" fill="#d97706"/>
+  <text x="299" y="102" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="600">AWS Server</text>
+
+  <rect x="386" y="84" width="132" height="28" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="400" cy="98" r="3.5" fill="#6366f1"/>
+  <text x="411" y="102" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="600">UE5 · Godot · Web</text>
+
+  <!-- Chat bubble -->
+  <rect x="28" y="130" width="490" height="94" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="46" y="156" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13.5" font-weight="600">AI checked your environment — 1 quick question:</text>
+  <text x="46" y="181" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13">"Want me to run heavy builds on your Cloud GPUs and</text>
+  <text x="46" y="201" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13">host a live web playable link on AWS for chat?"</text>
+
+  <text x="28" y="256" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12">Researches live strengths of your models · Suggests helpful extras once, zero hype</text>
+
+  <!-- Right Card: Fun Audit Engine -->
+  <rect x="573" y="1" width="546" height="290" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="600" y="36" fill="#059669" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="1.4">FUN AUDIT ENGINE</text>
+  <text x="600" y="64" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="20" font-weight="700">Finds where play gets boring — and fixes it</text>
+
+  <!-- 5-Loop Ladder -->
+  <text x="600" y="96" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="600">5 GAMEPLAY LOOPS</text>
+  <rect x="600" y="106" width="150" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="612" y="122" fill="#1e293b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5">1 · Micro  (moment feel)</text>
+  <rect x="600" y="136" width="174" height="24" rx="6" fill="#ecfdf5" stroke="#6ee7b7"/><text x="612" y="152" fill="#047857" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="600">2 · Core  (choice → payoff)</text>
+  <rect x="600" y="166" width="196" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="612" y="182" fill="#1e293b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5">3 · Round / Run  (pressure)</text>
+  <rect x="600" y="196" width="218" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="612" y="212" fill="#1e293b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5">4–5 · Session &amp; Meta  (return)</text>
+
+  <!-- 2x2 Four Keys -->
+  <text x="844" y="96" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="600">FOUR KEYS TO FUN</text>
+  <rect x="844" y="106" width="118" height="54" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="856" y="127" fill="#0284c7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="700">Easy Fun</text>
+  <text x="856" y="145" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11">Curiosity &amp; play</text>
+
+  <rect x="970" y="106" width="122" height="54" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="982" y="127" fill="#b45309" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="700">Hard Fun</text>
+  <text x="982" y="145" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11">Earned mastery</text>
+
+  <rect x="844" y="166" width="118" height="54" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="856" y="187" fill="#db2777" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="700">People Fun</text>
+  <text x="856" y="205" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11">Co-op &amp; rivalry</text>
+
+  <rect x="970" y="166" width="122" height="54" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="982" y="187" fill="#6d28d9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="700">Serious Fun</text>
+  <text x="982" y="205" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11">Lasting meaning</text>
+
+  <text x="600" y="256" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12">20 proven mechanics w/ mistake guards · Simulates 1,000 fights in 1 s before you play</text>
+</svg>

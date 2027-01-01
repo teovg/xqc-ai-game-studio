@@ -384,7 +384,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
     Record<string, GalleryAssetItem['status']>
   >({});
 
-  // Universal Multi-Selection + T3 Code-Style Inline Media Segments (persisted in App.tsx)
+  // Universal Multi-Selection + Inline Media Segments (persisted in App.tsx)
   const defaultPromptExample = dataset.floatingPromptExample[activeGame];
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
     if (preferredAssetId && gameAssets.some((a) => a.id === preferredAssetId)) {

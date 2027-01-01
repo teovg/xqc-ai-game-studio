@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 156" width="1120" height="156" role="img" aria-label="How xQc AI Game Studio works in 4 steps">
+  <defs>
+    <marker id="arrowL" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="154" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+
+  <!-- Card 1 -->
+  <rect x="24" y="24" width="244" height="108" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <rect x="40" y="38" width="28" height="22" rx="6" fill="#e0f2fe" stroke="#bae6fd" stroke-width="1"/>
+  <text x="54" y="53" text-anchor="middle" fill="#0369a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700">01</text>
+  <text x="40" y="84" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700">Checks your setup</text>
+  <text x="40" y="106" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5">AI models, cloud GPUs, AWS &amp; engines</text>
+
+  <line x1="274" y1="78" x2="294" y2="78" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowL)"/>
+
+  <!-- Card 2 -->
+  <rect x="300" y="24" width="244" height="108" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <rect x="316" y="38" width="28" height="22" rx="6" fill="#e0e7ff" stroke="#c7d2fe" stroke-width="1"/>
+  <text x="330" y="53" text-anchor="middle" fill="#4338ca" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700">02</text>
+  <text x="316" y="84" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700">Backs up safely</text>
+  <text x="316" y="106" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5">Snapshot first · 1-click undo anytime</text>
+
+  <line x1="550" y1="78" x2="570" y2="78" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowL)"/>
+
+  <!-- Card 3 -->
+  <rect x="576" y="24" width="244" height="108" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <rect x="592" y="38" width="28" height="22" rx="6" fill="#fef3c7" stroke="#fde68a" stroke-width="1"/>
+  <text x="606" y="53" text-anchor="middle" fill="#b45309" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700">03</text>
+  <text x="592" y="84" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700">Opens your Studio</text>
+  <text x="592" y="106" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5">Canvas, Bible, 3D, HUD, Anim &amp; Audio</text>
+
+  <line x1="826" y1="78" x2="846" y2="78" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowL)"/>
+
+  <!-- Card 4 -->
+  <rect x="852" y="24" width="244" height="108" rx="12" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.2"/>
+  <rect x="868" y="38" width="28" height="22" rx="6" fill="#d1fae5" stroke="#a7f3d0" stroke-width="1"/>
+  <text x="882" y="53" text-anchor="middle" fill="#047857" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700">04</text>
+  <text x="868" y="84" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16" font-weight="700">Ships a playable</text>
+  <text x="868" y="106" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5">Circle fixes live · approve in 1 click</text>
+</svg>
