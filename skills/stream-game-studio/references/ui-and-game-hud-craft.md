@@ -167,7 +167,7 @@ Keep game UI distinct from Studio dashboard chrome:
    - Never let a coding model invent an in-game HUD from text alone (produces instantly recognizable AI UI slop).
    - Study genre + locked Art Style games on **`interfaceingame.com`** (`/screenshots/` — 16,662 captures filterable by 21 UI elements like *In game, Inventory, Skill tree, Map, Dialogue, Settings, Game over*; `/games/` — 407 full game flows; `/articles/` — 17 UI Lead interviews & case studies from Ninja Theory, Behaviour, Psyonix, Warhorse) and **`gameuidatabase.com`** *(industry-standard functional screen-type benchmark; blocks raw automated fetch with `403`, so inspect interactively in browser when benchmarking a specific screen)*.
    - Capture a real gameplay frame → paint **3–4 contrasting HUD concepts directly over that screenshot** (prefer **Nano Banana 3**, built-in image gen fallback) → let the streamer pick on **Canvas** or **Game UI** → **reverse-engineer the winner 1:1 into real, dynamic engine UI** (never a static image overlay) → verify **3 live states** (e.g., `ready` / `hit` / `recovered`, plus rotatable 3D item inspection in inventories where fitting).
-   - Input glyphs: **PromptFont (SIL OFL)** / **Xelu (CC0)**.
+   - Input glyphs: **PromptFont (SIL OFL)** / **Xelu (CC0)**; UE5 UMG layout/Blueprint round-trip via **`winyunq/UnrealMotionGraphicsMCP`** (`UE5-UMG-MCP`, MIT); tactile zero-file Web HUD/menu sound cues via **`rexa-developer/tiks`** or **`eakbulut/foley`** (MIT).
    - Optional animation: **`GSAP`** (Web game HUDs only—not Part A Studio builders) or **`Rive`** *(Free adds watermark unless paid)*.
    - Larger games (*`bmad-module-game-dev-studio`*): split **`DESIGN.md`** (identity, palette, type, icons) and **`EXPERIENCE.md`** (HUD behavior, inputs, remapping, onboarding, player journeys).
 2. **Starter HUD, 3D icons & a11y (`gameaccessibilityguidelines.com`):**
@@ -175,7 +175,7 @@ Keep game UI distinct from Studio dashboard chrome:
    - Render 3D item/weapon icons from real models onto a contact sheet with a **`128 px` actual-size strip** along the bottom.
    - Pair color with silhouette + icon + sound; subtitle contrast scrims; input remapping; steady cues when shake/motion is reduced.
 3. **Multi-aspect readability & UI Previewer export** *(no OBS overlays)*:
-   - Verify crisp readability across `16:9` (Desktop), `21:9` (Ultrawide), `16:10` (Steam Deck / Laptop) + **TV 5% Safe Area** + **`Long Labels` stress test**, `tabular-nums` for HP/ammo/scores/timers, 3D interactable rim/outline + near-cursor tooltip, controller + mouse nav, restrained motion, no engine-default gray widgets.
+   - Verify crisp readability across `16:9` (Desktop), `21:9` (Ultrawide), `16:10` (Steam Deck / Laptop), `Tablet`, `Portrait`, and `Phone` presets + **Safe Area overlays** (`5% Action`, `10% Title`, `Phone`) + **`Long Labels` stress test**, `tabular-nums` for HP/ammo/scores/timers, 3D interactable rim/outline + near-cursor tooltip, controller + mouse nav, restrained motion, no engine-default gray widgets.
    - Export every screen (`Title`, `HUD`, `Inventory`, `Dialogue/Notepad`, `Shop`, `Pause`, `Victory/Defeat`) + gameplay backdrops
      with **`data-ui-id` / `data-ui-label` / `data-ui-widget`** hierarchy to the **Game UI & HUD Previewer**
      (`Layers`, `↑ Parent / ↓ Child`, inline chat chips, plain-English `Size & Readability`, `2×2 State Matrix`, `X-Ray`, `All matching`). See `references/studio-views.md §1`.

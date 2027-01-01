@@ -33,6 +33,7 @@ import { MediaLightbox } from './components/MediaLightbox';
 import { ResizeHandle, usePersistedPanelWidth } from './components/ResizeHandle';
 import { ModuleTour } from './components/ModuleTour';
 import { ProjectRulesModal, RuleConflictDialog } from './components/ProjectRulesModal';
+import { DesignVersionHistoryModal } from './components/DesignVersionHistoryModal';
 import {
   detectRuleConflicts,
   loadProjectRules,
@@ -199,6 +200,7 @@ export default function App() {
   const [askAiOpen, setAskAiOpen] = useState<boolean>(false);
   const [dailiesOpen, setDailiesOpen] = useState<boolean>(false);
   const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState<boolean>(false);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerOpen, setBibleDrawerOpen] = useState<boolean>(false);
   const [bibleDrawerWidth, setBibleDrawerWidth] = usePersistedPanelWidth(
@@ -644,6 +646,8 @@ export default function App() {
           setPendingRuleConflict(null);
         } else if (rulesModalOpen) {
           setRulesModalOpen(false);
+        } else if (versionHistoryOpen) {
+          setVersionHistoryOpen(false);
         } else if (shortcutsOpen) {
           setShortcutsOpen(false);
         } else if (dailiesOpen) {
@@ -673,6 +677,7 @@ export default function App() {
           helpOpen ||
           askAiOpen ||
           rulesModalOpen ||
+          versionHistoryOpen ||
           pieMenuState.open ||
           document.querySelector('[role="dialog"], [role="menu"]') !== null;
         if (!layerOpen) {
@@ -1779,6 +1784,7 @@ export default function App() {
         assistantName={assistantName}
         onOpenDailies={() => setDailiesOpen(true)}
         onOpenProjectRules={() => setRulesModalOpen(true)}
+        onOpenVersionHistory={() => setVersionHistoryOpen(true)}
         activeRulesCount={activeRulesCount}
         readingSizeLabel={readingSizeLabel}
         onCycleReadingSize={handleCycleReadingSize}
@@ -1968,6 +1974,27 @@ export default function App() {
         onClose={() => setShortcutsOpen(false)}
         activeTab={activeTab}
         darkMode={darkMode}
+      />
+
+      {/* Design Version History & Selective Cherry-Pick Restore */}
+      <DesignVersionHistoryModal
+        open={versionHistoryOpen}
+        onClose={() => setVersionHistoryOpen(false)}
+        activeGame={activeGame}
+        gameTitle={activeProject?.name ?? activeGame}
+        currentRules={rulesByGame[activeGame] ?? []}
+        currentQueue={queuesByGame[activeGame] ?? []}
+        darkMode={darkMode}
+        onApplySelectiveRestore={({ restoreRules, restoreQueue, fromName }) => {
+          if (restoreRules) {
+            saveProjectRules(activeGame, restoreRules);
+            setRulesByGame((prev) => ({ ...prev, [activeGame]: restoreRules }));
+          }
+          if (restoreQueue) {
+            setQueuesByGame((prev) => ({ ...prev, [activeGame]: restoreQueue }));
+          }
+          triggerInfoToast(`Restored selected items from "${fromName}"`);
+        }}
       />
 
       {/* Start Here · Studio & Proven Method Modal */}

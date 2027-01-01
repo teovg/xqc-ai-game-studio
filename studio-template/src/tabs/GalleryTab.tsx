@@ -39,6 +39,7 @@ import {
   getCritiqueFilter,
   type VisualCritiqueMode,
 } from '../components/VisualCritiqueBar';
+import { PixelReliefModal } from '../components/PixelReliefModal';
 import { pinFloatingReference } from '../components/FloatingRefPin';
 import type {
   GalleryAssetItem,
@@ -413,6 +414,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   const [quickLookAssetId, setQuickLookAssetId] = useState<string | null>(null);
   const [quickLookShow2D, setQuickLookShow2D] = useState<boolean>(false);
   const [compareModalOpen, setCompareModalOpen] = useState<boolean>(false);
+  const [pixelReliefOpen, setPixelReliefOpen] = useState<boolean>(false);
   const [compareLive3DSync, setCompareLive3DSync] = useState<boolean>(false);
   const [compareSyncYawDeg, setCompareSyncYawDeg] = useState<number>(0);
   const [compareSyncPreset, setCompareSyncPreset] = useState<'game' | 'side' | 'front' | 'orbit'>(
@@ -1970,6 +1972,20 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             >
               <Sliders className="w-3 h-3 shrink-0" />
               <span>Adjust Look</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPixelReliefOpen(true)}
+              title="Convert a 2D image into palette-snapped pixel art or an extruded 3D relief (.glb) locally"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                darkMode
+                  ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                  : 'bg-white border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fb] hover:text-[#111827]'
+              }`}
+            >
+              <Box className="w-3 h-3 shrink-0" />
+              <span>2D → 3D</span>
             </button>
 
             <button
@@ -3726,6 +3742,18 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
           </div>
         );
       })()}
+
+      {/* 2D -> Pixel Art & 3D Relief (.glb) Local Converter */}
+      <PixelReliefModal
+        open={pixelReliefOpen}
+        onClose={() => setPixelReliefOpen(false)}
+        initialImageUrl={
+          selectedAssets[0]?.image ??
+          dataset.galleryAssets.find((a) => a.gameId === activeGame && a.image)?.image
+        }
+        initialName={selectedAssets[0]?.name ?? activeProject.name}
+        darkMode={darkMode}
+      />
 
       {/* Right-Click Context Menu for Asset Cards */}
       <StudioContextMenu

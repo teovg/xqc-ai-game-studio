@@ -52,6 +52,7 @@ interface CommandPaletteProps {
   onOpenDailies?: () => void;
   onResetLayout?: () => void;
   onOpenProjectRules?: () => void;
+  onOpenVersionHistory?: () => void;
   activeRulesCount?: number;
   readingSizeLabel?: string;
   onCycleReadingSize?: () => void;
@@ -152,6 +153,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenDailies,
   onResetLayout,
   onOpenProjectRules,
+  onOpenVersionHistory,
   activeRulesCount = 0,
   readingSizeLabel = 'Default (100%)',
   onCycleReadingSize,
@@ -260,6 +262,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         keywords: 'rules confirmed conflict guard art standard constraints #core',
         group: 'Actions',
         action: () => onOpenProjectRules?.(),
+      },
+      {
+        id: 'act-version-history',
+        label: 'Design Version History & Selective Restore',
+        sublabel: 'Save milestones, compare changes, cherry-pick restore, or export portable backup',
+        keywords: 'version history milestone snapshot backup export import restore rollback diff',
+        group: 'Actions',
+        action: () => onOpenVersionHistory?.(),
       },
       {
         id: 'act-reading-size',
@@ -426,6 +436,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenDailies,
     onResetLayout,
     onOpenProjectRules,
+    onOpenVersionHistory,
     activeRulesCount,
     readingSizeLabel,
     onCycleReadingSize,

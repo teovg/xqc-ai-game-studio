@@ -123,7 +123,8 @@ type HudDrawTool = 'freehand' | 'circle' | 'rect' | 'arrow' | 'pin';
 type PickGranularity = 'component' | 'deep';
 type PropagationScope = 'global_consistent' | 'this_screen_only';
 type SidebarTab = 'screens' | 'layers';
-type AspectRatioMode = '16:9' | '21:9' | '16:10';
+type AspectRatioMode = '16:9' | '21:9' | '16:10' | '4:3' | '9:16';
+type SafeAreaPreset = 'off' | 'tv5' | 'title10' | 'phone';
 
 interface HudHistorySnapshot {
   widgetOffsets: Record<string, WidgetOffset>;
@@ -183,6 +184,22 @@ const ASPECT_RATIO_OPTIONS: {
     aspectClass: 'aspect-[16/10]',
     maxWidthOpen: 'max-w-[820px]',
     maxWidthClosed: 'max-w-[940px]',
+  },
+  {
+    id: '4:3',
+    label: '4:3',
+    subtitle: 'Tablet (1024×768)',
+    aspectClass: 'aspect-[4/3]',
+    maxWidthOpen: 'max-w-[740px]',
+    maxWidthClosed: 'max-w-[860px]',
+  },
+  {
+    id: '9:16',
+    label: '9:16',
+    subtitle: 'Portrait / Phone',
+    aspectClass: 'aspect-[9/16]',
+    maxWidthOpen: 'max-w-[360px]',
+    maxWidthClosed: 'max-w-[400px]',
   },
 ];
 
@@ -529,9 +546,10 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
   ];
   const [textScaleIdx, setTextScaleIdx] = useState<number>(0);
 
-  // Safe Area & Aspect Ratio popover (TV 5% Safe Area + 16:9 / 21:9 / 16:10)
+  // Safe Area & Aspect Ratio popover (Action 5% / Title 10% / Phone 6%/4% + 16:9 / 21:9 / 16:10 / 4:3 / 9:16)
   const [safeAreaOpen, setSafeAreaOpen] = useState<boolean>(false);
-  const [showSafeArea, setShowSafeArea] = useState<boolean>(false);
+  const [safeAreaPreset, setSafeAreaPreset] = useState<SafeAreaPreset>('off');
+  const showSafeArea = safeAreaPreset !== 'off';
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('16:9');
 
   // Smart Parent/Child Element Picker + Multi-Select
@@ -4173,33 +4191,37 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                     <span className={`px-1 text-[10.5px] font-semibold uppercase tracking-wider ${mutedTextCls}`}>
                       Safe Area Guide
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowSafeArea((v) => !v)}
-                      aria-pressed={showSafeArea}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
-                        showSafeArea
-                          ? darkMode
-                            ? 'bg-amber-500/20 text-amber-200 font-medium'
-                            : 'bg-amber-50 text-amber-950 font-medium'
-                          : darkMode
-                            ? 'hover:bg-slate-800 text-slate-200'
-                            : 'hover:bg-[#f3f4f6] text-[#374151]'
-                      }`}
-                    >
-                      <span>TV 5% Safe Area</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                          showSafeArea
-                            ? 'bg-amber-500 text-[#1b120b]'
-                            : darkMode
-                              ? 'bg-slate-800 text-slate-400'
-                              : 'bg-[#e5e7eb] text-[#6b7280]'
-                        }`}
-                      >
-                        {showSafeArea ? 'On' : 'Off'}
-                      </span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: 'off', label: 'Off' },
+                          { id: 'tv5', label: 'Action · 5%' },
+                          { id: 'title10', label: 'Title · 10%' },
+                          { id: 'phone', label: 'Phone · 6/4%' },
+                        ] as const
+                      ).map((p) => {
+                        const active = safeAreaPreset === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSafeAreaPreset(p.id)}
+                            aria-pressed={active}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                              active
+                                ? darkMode
+                                  ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                                  : 'bg-amber-50 text-amber-950 border border-amber-300'
+                                : darkMode
+                                  ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 border border-transparent'
+                                  : 'bg-[#f8f9fb] text-[#374151] hover:bg-[#f3f4f6] border border-transparent'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className={`h-px ${darkMode ? 'bg-slate-800' : 'bg-[#e5e7eb]'}`} />
@@ -4601,14 +4623,26 @@ export const UiHudPreviewTab: React.FC<UiHudPreviewTabProps> = ({
                 )}
               </div>
 
-              {/* TV 5% SAFE AREA GUIDE OVERLAY */}
+              {/* SAFE AREA GUIDE OVERLAY (Action 5% / Title 10% / Phone 6%/4%) */}
               {showSafeArea && (
                 <div
                   aria-hidden="true"
-                  className="absolute inset-[5%] border border-dashed border-amber-300/75 rounded-md pointer-events-none z-20"
+                  style={
+                    safeAreaPreset === 'title10'
+                      ? { inset: '10%' }
+                      : safeAreaPreset === 'phone'
+                        ? { top: '6%', bottom: '4%', left: '0%', right: '0%' }
+                        : { inset: '5%' }
+                  }
+                  className="absolute border border-dashed border-amber-300/75 rounded-md pointer-events-none z-20"
                 >
                   <span className="absolute top-1.5 left-2 px-1.5 py-0.5 rounded bg-black/70 text-amber-200 text-[9.5px] font-medium tracking-wide">
-                    TV 5% Safe Area · {aspectRatio}
+                    {safeAreaPreset === 'title10'
+                      ? 'Title 10% Safe Area'
+                      : safeAreaPreset === 'phone'
+                        ? 'Phone 6% / 4% Safe Area'
+                        : 'Action 5% Safe Area'}{' '}
+                    · {aspectRatio}
                   </span>
                 </div>
               )}
